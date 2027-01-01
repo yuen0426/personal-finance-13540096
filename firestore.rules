@@ -44,6 +44,14 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/ledgers/$(ledgerId)).data;
     }
 
+    function isValidMonthlyBudget(budget) {
+      return budget is map
+        && budget.keys().hasOnly(['totalLimit', 'categories'])
+        && budget.totalLimit is number
+        && budget.totalLimit >= 0
+        && budget.categories is map;
+    }
+
     match /ledgers/{ledgerId} {
       // 允許登入者查詢自己的預設帳本 ID（即使尚未建立），或讀取自己有權限的帳本
       allow get: if isSignedIn() && (
@@ -67,7 +75,7 @@ service cloud.firestore {
         && request.resource.data.roles is map;
 
       // 擁有者可管理帳本與授權名單（不可竄改 ownerUid / ownerEmail）；
-      // editor 僅可更新 usdRate 與 updatedAt，禁止修改權限名單
+      // editor 僅可更新 usdRate、monthlyBudget 與 updatedAt，禁止修改權限名單
       allow update: if (
         isOwnerData(resource.data)
         && request.resource.data.ownerUid == resource.data.ownerUid
@@ -75,11 +83,12 @@ service cloud.firestore {
         && request.resource.data.memberEmails is list
         && resource.data.ownerEmail in request.resource.data.memberEmails
         && request.resource.data.roles is map
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['monthlyBudget']) || isValidMonthlyBudget(request.resource.data.monthlyBudget))
       ) || (
         isEditorData(resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usdRate', 'updatedAt'])
-        && request.resource.data.usdRate is number
-        && request.resource.data.usdRate > 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usdRate', 'monthlyBudget', 'updatedAt'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['usdRate']) || (request.resource.data.usdRate is number && request.resource.data.usdRate > 0))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['monthlyBudget']) || isValidMonthlyBudget(request.resource.data.monthlyBudget))
       );
 
       allow delete: if isOwnerData(resource.data);

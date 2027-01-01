@@ -100,6 +100,9 @@ const state = {
   liabilities: [],
   expandedHoldings: new Set(),
   lastInstallmentResult: null,
+  budgetMonth: "",
+  budgetMonthUserSelected: false,
+  budgetEditOpen: false,
   charts: {
     doughnut: null,
     bar: null
@@ -187,6 +190,22 @@ const dom = {
   expenseChartEmpty: document.getElementById("expenseChartEmpty"),
   incomeExpenseBarCanvas: document.getElementById("incomeExpenseBarCanvas"),
   barChartEmpty: document.getElementById("barChartEmpty"),
+
+  // 月度預算與超支預警
+  budgetAlertBanner: document.getElementById("budgetAlertBanner"),
+  budgetAlertSummary: document.getElementById("budgetAlertSummary"),
+  budgetAlertList: document.getElementById("budgetAlertList"),
+  budgetMonthInput: document.getElementById("budgetMonthInput"),
+  toggleBudgetEditBtn: document.getElementById("toggleBudgetEditBtn"),
+  budgetForm: document.getElementById("budgetForm"),
+  budgetCatSumPreview: document.getElementById("budgetCatSumPreview"),
+  budgetTotalLimitInput: document.getElementById("budgetTotalLimitInput"),
+  budgetCategoryInputs: document.getElementById("budgetCategoryInputs"),
+  saveBudgetBtn: document.getElementById("saveBudgetBtn"),
+  cancelBudgetEditBtn: document.getElementById("cancelBudgetEditBtn"),
+  budgetTotalOverview: document.getElementById("budgetTotalOverview"),
+  budgetCategoryGrid: document.getElementById("budgetCategoryGrid"),
+  budgetCatInputMap: new Map(),
 
   // 股票管理
   usdRateForm: document.getElementById("usdRateForm"),
@@ -286,6 +305,18 @@ function getTodayDateString() {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function getCurrentMonthString() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+function extractMonthFromDate(dateStr) {
+  const text = String(dateStr || "").trim();
+  return /^\d{4}-\d{2}/.test(text) ? text.slice(0, 7) : null;
 }
 
 function normalizeEmail(raw) {
@@ -477,11 +508,17 @@ function subscribeUserLedgers(user) {
       applyPermissionUI();
 
       if (ledgerChanged && nextId) {
+        state.budgetMonthUserSelected = false;
+        setBudgetEditOpen(false);
         resetEditForms();
         subscribeActiveLedgerData(nextId);
       } else {
-        // 帳本文件本身（例如 usdRate 或權限）更新時同步畫面
+        // 帳本文件本身（例如 usdRate、monthlyBudget 或權限）更新時同步畫面
         syncUsdRateUI();
+        if (!state.budgetEditOpen) {
+          populateBudgetForm();
+        }
+        renderBudgetSection();
         renderStocks();
         renderOverview();
       }
@@ -520,8 +557,12 @@ function subscribeActiveLedgerData(ledgerId) {
           const bTime = b.createdAt?.toMillis?.() || 0;
           return bTime - aTime;
         });
+      if (!state.budgetMonthUserSelected) {
+        state.budgetMonth = getDefaultBudgetMonth();
+      }
       renderTransactions();
       renderCharts();
+      renderBudgetSection();
       renderOverview();
     },
     onSubError("收支記錄")
@@ -596,9 +637,13 @@ function applyPermissionUI() {
     }
   });
   dom.usdRateInput.disabled = isReadOnly;
+  if (isReadOnly) {
+    setBudgetEditOpen(false);
+  }
 
   // 重新渲染含操作按鈕的清單
   renderTransactions();
+  renderBudgetSection();
   renderStocks();
   renderFxHoldings();
   renderLiabilities();
@@ -1251,6 +1296,360 @@ function renderCharts() {
       }
     });
   }
+}
+
+// ============================================================================
+// 10B. 月度分類預算管理與超支預警模組
+// ============================================================================
+function getDefaultBudgetMonth() {
+  let latestMonth = "";
+  for (const tx of state.transactions) {
+    if (tx.type !== "expense") continue;
+    const month = extractMonthFromDate(tx.date);
+    if (month && month > latestMonth) {
+      latestMonth = month;
+    }
+  }
+  return latestMonth || getCurrentMonthString();
+}
+
+function getActiveMonthlyBudget() {
+  const raw = getActiveLedger()?.monthlyBudget;
+  const totalNum = Number(raw?.totalLimit);
+  const totalLimit = Number.isFinite(totalNum) && totalNum > 0 ? totalNum : 0;
+
+  const categories = {};
+  const rawCats = raw?.categories && typeof raw.categories === "object" ? raw.categories : {};
+  for (const cat of CATEGORIES.expense) {
+    const val = Number(rawCats[cat]);
+    categories[cat] = Number.isFinite(val) && val > 0 ? val : 0;
+  }
+  return { totalLimit, categories };
+}
+
+function formatBudgetPct(pct) {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return "-";
+  if (pct < 100 && pct >= 99.95) return "99.9%";
+  return `${pct.toFixed(1)}%`;
+}
+
+function evaluateBudgetStatus(spent, limit) {
+  if (!(limit > 0)) {
+    return {
+      level: "unset",
+      badgeText: "未設預算",
+      pct: null,
+      pctText: "未設定",
+      barWidth: 0,
+      remaining: null,
+      overAmount: 0
+    };
+  }
+
+  const pct = (spent / limit) * 100;
+  const barWidth = Math.min(Math.max(pct, 0), 100);
+  const remaining = limit - spent;
+  const overAmount = Math.max(0, spent - limit);
+
+  let level = "safe";
+  let badgeText = "安全";
+  if (pct >= 100) {
+    level = "over";
+    badgeText = spent > limit ? "已超支" : "已達上限";
+  } else if (pct >= 80) {
+    level = "warn";
+    badgeText = "接近上限";
+  }
+
+  return {
+    level,
+    badgeText,
+    pct,
+    pctText: formatBudgetPct(pct),
+    barWidth,
+    remaining,
+    overAmount
+  };
+}
+
+function buildBudgetCategoryInputs() {
+  dom.budgetCatInputMap.clear();
+  const fields = CATEGORIES.expense.map((cat) => {
+    const inputId = `budgetCatInput_${cat}`;
+    const input = createEl("input", {
+      className: "form-control",
+      attrs: {
+        id: inputId,
+        type: "number",
+        min: "0",
+        step: "any",
+        placeholder: "0（不設上限）"
+      },
+      on: {
+        input: updateBudgetCatSumPreview
+      }
+    });
+    dom.budgetCatInputMap.set(cat, input);
+
+    return createEl("div", { className: "form-group" }, [
+      createEl("label", { text: `${cat}（TWD）`, attrs: { for: inputId } }),
+      input
+    ]);
+  });
+  dom.budgetCategoryInputs.replaceChildren(...fields);
+}
+
+function updateBudgetCatSumPreview() {
+  let sum = 0;
+  for (const input of dom.budgetCatInputMap.values()) {
+    const val = Number(input.value);
+    if (Number.isFinite(val) && val > 0) {
+      sum += val;
+    }
+  }
+  dom.budgetCatSumPreview.textContent = formatTwd(sum);
+}
+
+function populateBudgetForm() {
+  const budget = getActiveMonthlyBudget();
+  dom.budgetTotalLimitInput.value = budget.totalLimit > 0 ? String(budget.totalLimit) : "";
+  for (const cat of CATEGORIES.expense) {
+    const input = dom.budgetCatInputMap.get(cat);
+    if (!input) continue;
+    const limit = budget.categories[cat] || 0;
+    input.value = limit > 0 ? String(limit) : "";
+  }
+  updateBudgetCatSumPreview();
+}
+
+function setBudgetEditOpen(isOpen) {
+  const nextOpen = Boolean(isOpen) && canWrite();
+  state.budgetEditOpen = nextOpen;
+  dom.budgetForm.classList.toggle("hidden", !nextOpen);
+  dom.toggleBudgetEditBtn.textContent = nextOpen ? "收合預算設定" : "設定預算上限";
+  if (nextOpen) {
+    populateBudgetForm();
+  }
+}
+
+async function handleSaveBudget(event) {
+  event.preventDefault();
+  if (!canWrite() || !state.activeLedgerId) {
+    showToast("目前為唯讀權限，無法修改預算設定", "error");
+    return;
+  }
+
+  const rawTotal = dom.budgetTotalLimitInput.value.trim();
+  const totalLimit = rawTotal === "" ? 0 : Number(rawTotal);
+  if (!Number.isFinite(totalLimit) || totalLimit < 0) {
+    showToast("每月總預算須為大於或等於 0 的數字", "error");
+    return;
+  }
+
+  const categories = {};
+  for (const cat of CATEGORIES.expense) {
+    const input = dom.budgetCatInputMap.get(cat);
+    const rawVal = input ? input.value.trim() : "";
+    const val = rawVal === "" ? 0 : Number(rawVal);
+    if (!Number.isFinite(val) || val < 0) {
+      showToast(`「${cat}」預算上限須為大於或等於 0 的數字`, "error");
+      return;
+    }
+    categories[cat] = val;
+  }
+
+  try {
+    await updateDoc(doc(db, "ledgers", state.activeLedgerId), {
+      monthlyBudget: {
+        totalLimit,
+        categories
+      },
+      updatedAt: serverTimestamp()
+    });
+    setBudgetEditOpen(false);
+    showToast("已儲存並同步月度預算設定", "success");
+  } catch (err) {
+    console.error("儲存預算設定失敗:", err);
+    if (err.code === "permission-denied") {
+      showToast("儲存失敗：權限不足，請確認已將最新 firestore.rules 發佈至 Firebase 後台。", "error");
+    } else {
+      showToast(`儲存預算失敗：${err.message}`, "error");
+    }
+  }
+}
+
+function buildBudgetProgressCard({ title, spent, limit, status, txCount, isTotal = false, hasAnyBudget = true }) {
+  const statusClass = `budget-status-${status.level}`;
+  const dotClass = `status-dot dot-${status.level}`;
+  const badgeClass = `badge badge-budget-${status.level}`;
+  const fillClass = `budget-progress-fill fill-${status.level}`;
+
+  const pctClass =
+    status.level === "over"
+      ? "budget-pct text-negative"
+      : status.level === "warn"
+      ? "budget-pct text-warning"
+      : status.level === "safe"
+      ? "budget-pct text-positive"
+      : "budget-pct muted-text";
+
+  const amountSummary =
+    limit > 0
+      ? `已支出 ${formatTwd(spent)} ／ 預算 ${formatTwd(limit)}`
+      : `已支出 ${formatTwd(spent)}（尚未設定預算上限）`;
+
+  let balanceText = "尚未設定上限";
+  let balanceClass = "muted-text";
+  if (limit > 0) {
+    if (status.overAmount > 0) {
+      balanceText = `超支 ${formatTwd(status.overAmount)}`;
+      balanceClass = "text-negative";
+    } else if (status.remaining === 0) {
+      balanceText = "已達上限（剩餘 NT$ 0）";
+      balanceClass = "text-negative";
+    } else {
+      balanceText = `剩餘 ${formatTwd(status.remaining)}`;
+      balanceClass = status.level === "warn" ? "text-warning" : "text-positive";
+    }
+  }
+
+  const fillBar = createEl("div", { className: fillClass });
+  fillBar.style.width = `${status.barWidth}%`;
+
+  const children = [
+    createEl("div", { className: "budget-item-head" }, [
+      createEl("span", { className: "budget-item-title" }, [
+        createEl("span", { className: dotClass, attrs: { "aria-hidden": "true" } }),
+        title
+      ]),
+      createEl("span", { className: badgeClass, text: status.badgeText })
+    ]),
+    createEl("div", { className: "budget-item-metrics" }, [
+      createEl("span", { text: amountSummary }),
+      createEl("span", { className: pctClass, text: status.pctText })
+    ]),
+    createEl("div", { className: "budget-progress-track" }, [fillBar]),
+    createEl("div", { className: "budget-item-foot" }, [
+      createEl("span", { className: balanceClass, text: balanceText }),
+      createEl("span", { className: "muted-text", text: `本月支出 ${txCount} 筆` })
+    ])
+  ];
+
+  if (isTotal && !hasAnyBudget) {
+    const tipText = canWrite()
+      ? "尚未設定任何預算上限，可點選右上角「設定預算上限」開始管理月度支出。"
+      : "此帳本尚未設定月度預算上限（目前為唯讀模式，僅可檢視當月實際支出）。";
+    children.push(createEl("p", { className: "budget-empty-tip", text: tipText }));
+  }
+
+  return createEl("div", { className: `${isTotal ? "budget-total-box" : "budget-item-card"} ${statusClass}` }, children);
+}
+
+function renderBudgetSection() {
+  if (!state.budgetMonth) {
+    state.budgetMonth = getDefaultBudgetMonth();
+  }
+  const selectedMonth = state.budgetMonth;
+  dom.budgetMonthInput.value = selectedMonth;
+
+  const budget = getActiveMonthlyBudget();
+  let totalSpent = 0;
+  let totalExpenseCount = 0;
+  const spentByCat = new Map();
+  const countByCat = new Map();
+  for (const cat of CATEGORIES.expense) {
+    spentByCat.set(cat, 0);
+    countByCat.set(cat, 0);
+  }
+
+  for (const tx of state.transactions) {
+    if (tx.type !== "expense") continue;
+    if (extractMonthFromDate(tx.date) !== selectedMonth) continue;
+    const amt = Number(tx.amount) || 0;
+    totalSpent += amt;
+    totalExpenseCount += 1;
+    const cat = spentByCat.has(tx.category) ? tx.category : "其他支出";
+    spentByCat.set(cat, (spentByCat.get(cat) || 0) + amt);
+    countByCat.set(cat, (countByCat.get(cat) || 0) + 1);
+  }
+
+  const hasAnyBudget =
+    budget.totalLimit > 0 || CATEGORIES.expense.some((cat) => (budget.categories[cat] || 0) > 0);
+
+  const totalStatus = evaluateBudgetStatus(totalSpent, budget.totalLimit);
+  const overItems = [];
+
+  if (totalStatus.level === "over") {
+    overItems.push({
+      name: "每月總預算",
+      spent: totalSpent,
+      limit: budget.totalLimit,
+      overAmount: totalStatus.overAmount,
+      pctText: totalStatus.pctText
+    });
+  }
+
+  const catCards = CATEGORIES.expense.map((cat) => {
+    const spent = spentByCat.get(cat) || 0;
+    const txCount = countByCat.get(cat) || 0;
+    const limit = budget.categories[cat] || 0;
+    const status = evaluateBudgetStatus(spent, limit);
+
+    if (status.level === "over") {
+      overItems.push({
+        name: cat,
+        spent,
+        limit,
+        overAmount: status.overAmount,
+        pctText: status.pctText
+      });
+    }
+
+    return buildBudgetProgressCard({
+      title: cat,
+      spent,
+      limit,
+      status,
+      txCount
+    });
+  });
+
+  // 卡片最上方：超支預警橫幅
+  if (overItems.length > 0) {
+    dom.budgetAlertBanner.classList.remove("hidden");
+    dom.budgetAlertSummary.textContent = `${selectedMonth} 共有 ${overItems.length} 個項目已達上限或超支：`;
+    const alertNodes = overItems.map((item) => {
+      const detail =
+        item.overAmount > 0
+          ? `超支 ${formatTwd(item.overAmount)}`
+          : "已達預算上限（100.0%）";
+      return createEl("li", {
+        text: `${item.name}：實際支出 ${formatTwd(item.spent)} ／ 預算 ${formatTwd(item.limit)}（${item.pctText}，${detail}）`
+      });
+    });
+    dom.budgetAlertList.replaceChildren(...alertNodes);
+  } else {
+    dom.budgetAlertBanner.classList.add("hidden");
+    dom.budgetAlertSummary.textContent = "";
+    dom.budgetAlertList.replaceChildren();
+  }
+
+  // 每月總預算主卡片
+  const totalCard = buildBudgetProgressCard({
+    title: `${selectedMonth} 每月總預算`,
+    spent: totalSpent,
+    limit: budget.totalLimit,
+    status: totalStatus,
+    txCount: totalExpenseCount,
+    isTotal: true,
+    hasAnyBudget
+  });
+  dom.budgetTotalOverview.replaceWith(totalCard);
+  totalCard.id = "budgetTotalOverview";
+  dom.budgetTotalOverview = totalCard;
+
+  // 各支出分類進度網格
+  dom.budgetCategoryGrid.replaceChildren(...catCards);
 }
 
 // ============================================================================
@@ -2004,6 +2403,8 @@ function bindEvents() {
     state.activeLedgerId = nextId;
     const activeLedger = getActiveLedger();
     state.activeRole = getRoleForLedger(activeLedger);
+    state.budgetMonthUserSelected = false;
+    setBudgetEditOpen(false);
     resetEditForms();
     renderLedgerPanel();
     applyPermissionUI();
@@ -2023,6 +2424,25 @@ function bindEvents() {
   dom.txFilterType.addEventListener("change", renderTransactions);
   dom.txFilterCategory.addEventListener("change", renderTransactions);
   dom.txSearchInput.addEventListener("input", renderTransactions);
+
+  // 月度預算與超支預警
+  dom.budgetMonthInput.addEventListener("change", () => {
+    const val = extractMonthFromDate(dom.budgetMonthInput.value);
+    if (val) {
+      state.budgetMonth = val;
+      state.budgetMonthUserSelected = true;
+    } else {
+      state.budgetMonthUserSelected = false;
+      state.budgetMonth = getDefaultBudgetMonth();
+    }
+    renderBudgetSection();
+  });
+  dom.toggleBudgetEditBtn.addEventListener("click", () => {
+    if (!canWrite()) return;
+    setBudgetEditOpen(!state.budgetEditOpen);
+  });
+  dom.cancelBudgetEditBtn.addEventListener("click", () => setBudgetEditOpen(false));
+  dom.budgetForm.addEventListener("submit", handleSaveBudget);
 
   // 股票管理
   dom.usdRateForm.addEventListener("submit", handleSaveUsdRate);
@@ -2058,6 +2478,8 @@ function bindEvents() {
 function init() {
   populateTxCategorySelect("expense");
   populateTxFilterCategories();
+  buildBudgetCategoryInputs();
+  state.budgetMonth = getCurrentMonthString();
   dom.txDate.value = getTodayDateString();
   dom.stockBuyDate.value = getTodayDateString();
   dom.fxRate.value = String(DEFAULT_FX_RATES.USD);
@@ -2080,6 +2502,10 @@ function init() {
       state.stockLots = [];
       state.fxHoldings = [];
       state.liabilities = [];
+      state.budgetMonth = getCurrentMonthString();
+      state.budgetMonthUserSelected = false;
+      state.budgetEditOpen = false;
+      dom.budgetForm.classList.add("hidden");
       document.body.classList.remove("is-readonly");
       dom.appContent.classList.add("hidden");
       dom.authGate.classList.remove("hidden");

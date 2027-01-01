@@ -336,6 +336,12 @@ body {
   color: var(--info);
 }
 
+.alert-danger {
+  background: var(--danger-soft);
+  border-color: #fecaca;
+  color: #991b1b;
+}
+
 /* 資產總覽 KPI 卡片 */
 .kpi-grid {
   display: grid;
@@ -821,6 +827,11 @@ body {
   font-weight: 700;
 }
 
+.text-warning {
+  color: var(--warning);
+  font-weight: 700;
+}
+
 .muted-text {
   color: var(--text-muted);
   font-size: 0.82rem;
@@ -883,6 +894,265 @@ body {
 .fallback-summary ul {
   margin: 8px 0 0;
   padding-left: 20px;
+}
+
+/* 月度預算與超支預警 */
+.budget-alert-title {
+  margin-bottom: 6px;
+  font-size: 0.92rem;
+}
+
+.budget-alert-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.budget-month-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.budget-month-control label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.input-month {
+  width: 158px;
+  height: 38px;
+}
+
+.budget-form {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+  margin-bottom: 18px;
+}
+
+.budget-form-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.budget-form-header .sub-heading {
+  margin-bottom: 4px;
+}
+
+.budget-form-header .muted-text {
+  margin: 0;
+}
+
+.budget-total-input-row {
+  max-width: 340px;
+  margin-bottom: 14px;
+}
+
+.budget-cat-form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.budget-form-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.budget-total-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.budget-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.budget-item-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.budget-status-safe {
+  border-left-color: var(--success);
+}
+
+.budget-status-warn {
+  border-left-color: #f59e0b;
+}
+
+.budget-status-over {
+  border-left-color: var(--danger);
+  background: #fffafa;
+}
+
+.budget-status-unset {
+  border-left-color: #cbd5e1;
+}
+
+.budget-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.budget-item-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.budget-total-box .budget-item-title {
+  font-size: 1.02rem;
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.dot-safe {
+  background: var(--success);
+}
+
+.dot-warn {
+  background: #f59e0b;
+}
+
+.dot-over {
+  background: var(--danger);
+}
+
+.dot-unset {
+  background: #94a3b8;
+}
+
+.badge-budget-safe {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.badge-budget-warn {
+  background: #fef3c7;
+  color: var(--warning);
+}
+
+.badge-budget-over {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.badge-budget-unset {
+  background: #f1f5f9;
+  color: var(--text-muted);
+}
+
+.budget-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.budget-total-box .budget-progress-track {
+  height: 12px;
+}
+
+.budget-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.fill-safe {
+  background: #10b981;
+}
+
+.fill-warn {
+  background: #f59e0b;
+}
+
+.fill-over {
+  background: var(--danger);
+}
+
+.fill-unset {
+  background: #cbd5e1;
+}
+
+.budget-item-metrics {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-pct {
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+
+.budget-item-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-empty-tip {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
 }
 
 /* 股票持倉卡片 */
@@ -1115,6 +1385,10 @@ body.is-readonly .write-col {
   .holding-metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+
+  .budget-cat-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 680px) {
@@ -1145,7 +1419,9 @@ body.is-readonly .write-col {
   .hero-features,
   .kpi-grid,
   .calc-result-grid,
-  .compact-grid {
+  .compact-grid,
+  .budget-grid,
+  .budget-cat-form-grid {
     grid-template-columns: 1fr;
   }
 

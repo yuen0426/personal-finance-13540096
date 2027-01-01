@@ -328,6 +328,65 @@
             </div>
           </div>
         </div>
+
+        <!-- 月度預算與超支預警 -->
+        <div id="budgetCard" class="card mt-lg" aria-labelledby="budgetHeading">
+          <!-- 超支預警橫幅（卡片最上方） -->
+          <div id="budgetAlertBanner" class="alert-banner alert-danger hidden" role="alert">
+            <div class="budget-alert-title">
+              <strong>超支預警：</strong>
+              <span id="budgetAlertSummary"></span>
+            </div>
+            <ul id="budgetAlertList" class="budget-alert-list"></ul>
+          </div>
+
+          <div class="card-header">
+            <div>
+              <h2 id="budgetHeading">月度預算與超支預警</h2>
+              <p class="section-desc">設定每月總預算與各支出分類上限，即時追蹤所選月份的支出進度與超支警訊</p>
+            </div>
+            <div class="budget-toolbar">
+              <div class="budget-month-control">
+                <label for="budgetMonthInput">檢視月份</label>
+                <input id="budgetMonthInput" type="month" class="form-control input-month" />
+              </div>
+              <button id="toggleBudgetEditBtn" type="button" class="btn btn-outline write-only" data-write-only="true">
+                設定預算上限
+              </button>
+            </div>
+          </div>
+
+          <!-- 預算上限設定表單（僅 owner / editor 可編輯） -->
+          <form id="budgetForm" class="budget-form hidden write-only" data-write-only="true">
+            <div class="budget-form-header">
+              <div>
+                <h3 class="sub-heading">月度預算上限設定（TWD）</h3>
+                <p class="muted-text">輸入各項目每月預算上限，留空或填 0 代表不設上限；儲存後將即時同步至目前帳本。</p>
+              </div>
+              <span class="chip">各分類預算加總：<strong id="budgetCatSumPreview">NT$ 0</strong></span>
+            </div>
+
+            <div class="budget-total-input-row">
+              <div class="form-group">
+                <label for="budgetTotalLimitInput">每月總預算上限（TWD）</label>
+                <input id="budgetTotalLimitInput" type="number" class="form-control" min="0" step="any" placeholder="例如：30000（0 表示不設上限）" />
+              </div>
+            </div>
+
+            <div id="budgetCategoryInputs" class="budget-cat-form-grid"></div>
+
+            <div class="budget-form-actions">
+              <button id="saveBudgetBtn" type="submit" class="btn btn-primary">儲存預算設定</button>
+              <button id="cancelBudgetEditBtn" type="button" class="btn btn-outline">取消</button>
+            </div>
+          </form>
+
+          <!-- 每月總預算執行進度 -->
+          <div id="budgetTotalOverview" class="budget-total-box"></div>
+
+          <!-- 各支出分類預算進度 -->
+          <div id="budgetCategoryGrid" class="budget-grid"></div>
+        </div>
       </section>
 
       <!-- 4A. 股票管理（台股 TWD / 美股 USD） -->
