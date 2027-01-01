@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>自動化財務核心單元測試套件｜個人金融與資產管理系統</title>
+  <meta name="description" content="零依賴瀏覽器 ES Module 單元測試執行器，自動化驗證個人金融與資產管理系統八大核心財務計算模組。" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="module" src="./tests.js"></script>
+</head>
+<body>
+  <!-- 頂部導覽列 -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">UT</div>
+        <div>
+          <h1 class="brand-title">自動化財務核心單元測試套件</h1>
+          <p class="brand-subtitle">個人金融與資產管理系統｜直接驗證 finance-core.js 真實線上運算邏輯</p>
+        </div>
+      </div>
+
+      <div class="auth-controls">
+        <a href="./index.html" class="btn btn-outline">返回主系統</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- 測試總覽與 4 張摘要卡片 -->
+    <section class="section-block" aria-labelledby="testSummaryHeading">
+      <div class="section-header">
+        <div>
+          <h2 id="testSummaryHeading">測試執行總覽</h2>
+          <p class="section-desc">頁面載入時自動執行全部測試案例，涵蓋正常情境、期末基準資料與邊界異常檢核（零外部依賴純前端執行）</p>
+        </div>
+        <span id="testLastRunTime" class="rate-chip">正在準備測試執行器…</span>
+      </div>
+
+      <div id="testStatusBanner" class="alert-banner alert-info" role="status">
+        正在執行自動化財務核心單元測試…
+      </div>
+
+      <div class="test-kpi-grid">
+        <article class="kpi-card kpi-accent-blue">
+          <span class="kpi-label">總測試案例數</span>
+          <strong id="testTotalCount" class="kpi-value">0</strong>
+          <span id="testTotalSub" class="kpi-sub">涵蓋 8 大財務核心模組</span>
+        </article>
+
+        <article class="kpi-card test-kpi-pass">
+          <span class="kpi-label">通過數（PASS）</span>
+          <strong id="testPassCount" class="kpi-value text-positive">0</strong>
+          <span id="testPassSub" class="kpi-sub">等待執行結果</span>
+        </article>
+
+        <article class="kpi-card test-kpi-fail">
+          <span class="kpi-label">失敗數（FAIL）</span>
+          <strong id="testFailCount" class="kpi-value text-negative">0</strong>
+          <span id="testFailSub" class="kpi-sub">等待執行結果</span>
+        </article>
+
+        <article class="kpi-card kpi-accent-primary">
+          <span class="kpi-label">通過率與執行耗時</span>
+          <strong id="testPassRate" class="kpi-value">0.0%</strong>
+          <span id="testDuration" class="kpi-sub">總執行耗時：0.00 ms</span>
+        </article>
+      </div>
+    </section>
+
+    <!-- 操作與篩選工具列 -->
+    <section class="card section-block test-toolbar-card" aria-label="測試控制列">
+      <div class="test-toolbar">
+        <div class="test-filter-group" role="group" aria-label="篩選測試結果">
+          <button type="button" class="tab-btn test-filter-btn active" data-filter="all">全部顯示</button>
+          <button type="button" class="tab-btn test-filter-btn" data-filter="pass">僅看通過（PASS）</button>
+          <button type="button" class="tab-btn test-filter-btn" data-filter="fail">僅看失敗（FAIL）</button>
+        </div>
+
+        <div class="test-toolbar-actions">
+          <button id="rerunTestsBtn" type="button" class="btn btn-primary">重新執行全部測試</button>
+          <a href="./index.html" class="btn btn-outline">返回主系統</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 分組測試結果卡片區 -->
+    <section class="section-block" aria-labelledby="testSuitesHeading">
+      <h2 id="testSuitesHeading" class="sr-only">各財務模組測試群組明細</h2>
+      <div id="testSuitesContainer" class="test-suites-list"></div>
+      <p id="testEmptyFilterHint" class="empty-hint hidden"></p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>自動化財務核心單元測試套件（ES Module・零框架純前端）</span>
+      <span>作者：翁譽恩（學號：13540096）｜核心模組：finance-core.js</span>
+    </div>
+  </footer>
+</body>
+</html>
