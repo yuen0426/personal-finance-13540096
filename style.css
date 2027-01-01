@@ -1802,6 +1802,435 @@ body.is-readonly .write-col {
   display: none !important;
 }
 
+/* AI 智慧財務健檢顧問 */
+.advisor-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(0, 1.15fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.advisor-health-panel,
+.advisor-ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.advisor-score-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+  border: 1px solid #bfdbfe;
+  border-radius: var(--radius-sm);
+  padding: 16px 18px;
+}
+
+.advisor-score-box {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 3px;
+  min-width: 96px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  box-shadow: var(--shadow-sm);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.advisor-score-num {
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--primary);
+}
+
+.advisor-score-max {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.advisor-score-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.advisor-score-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.advisor-score-meta p {
+  margin: 0;
+}
+
+.advisor-grade-badge {
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.advisor-grade-aplus {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.advisor-grade-a {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid #a7f3d0;
+}
+
+.advisor-grade-b {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid #bfdbfe;
+}
+
+.advisor-grade-c {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid #fde68a;
+}
+
+.advisor-grade-d {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid #fecaca;
+}
+
+.advisor-radar-wrap {
+  height: 290px;
+}
+
+.advisor-fallback-bars {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.advisor-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.advisor-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.advisor-bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.advisor-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.advisor-fill-good {
+  background: linear-gradient(90deg, #059669, #10b981);
+}
+
+.advisor-fill-mid {
+  background: linear-gradient(90deg, #2563eb, #3b82f6);
+}
+
+.advisor-fill-warn {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
+}
+
+.advisor-fill-danger {
+  background: linear-gradient(90deg, #dc2626, #ef4444);
+}
+
+.advisor-dim-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.advisor-dim-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius-sm);
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.advisor-dim-card-good {
+  border-left-color: var(--success);
+}
+
+.advisor-dim-card-mid {
+  border-left-color: var(--primary);
+}
+
+.advisor-dim-card-warn {
+  border-left-color: #f59e0b;
+}
+
+.advisor-dim-card-danger {
+  border-left-color: var(--danger);
+  background: #fffafa;
+}
+
+.advisor-dim-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.advisor-dim-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.advisor-dim-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.advisor-dim-ratio {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.advisor-dim-comment {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.advisor-panel-head .sub-heading {
+  margin-bottom: 4px;
+}
+
+.advisor-panel-head .muted-text {
+  margin: 0;
+}
+
+.advisor-security-box {
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: var(--radius-sm);
+  padding: 10px 13px;
+  font-size: 0.82rem;
+  color: #0c4a6e;
+  line-height: 1.5;
+}
+
+.advisor-security-box code {
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #bae6fd;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 0.78rem;
+}
+
+.advisor-form {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.advisor-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.advisor-key-row .form-control {
+  flex: 1 1 200px;
+}
+
+.advisor-key-status {
+  font-size: 0.78rem;
+}
+
+.advisor-model-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.advisor-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.advisor-quick-chip {
+  height: auto;
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.3;
+}
+
+.advisor-quick-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.advisor-quick-chip.active:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  color: #ffffff;
+}
+
+.advisor-textarea {
+  height: auto;
+  min-height: 62px;
+  padding: 8px 11px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.advisor-submit-row {
+  display: flex;
+  gap: 8px;
+}
+
+.advisor-placeholder {
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 18px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.advisor-placeholder p {
+  margin: 0;
+}
+
+.advisor-result-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.advisor-result-head {
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.advisor-result-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.badge-advisor-gemini {
+  background: #ede9fe;
+  color: #5b21b6;
+  border: 1px solid #ddd6fe;
+}
+
+.badge-advisor-local {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
+.advisor-result-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 0.89rem;
+  line-height: 1.65;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.advisor-report-heading {
+  margin: 6px 0 2px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.advisor-report-heading:first-child {
+  margin-top: 0;
+}
+
+.advisor-report-para {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.advisor-report-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.advisor-report-list li {
+  color: var(--text);
+}
+
 /* 響應式斷點（平板與手機） */
 @media (max-width: 1024px) {
   .kpi-grid {
@@ -1810,7 +2239,8 @@ body.is-readonly .write-col {
 
   .charts-grid,
   .two-col-grid,
-  .allocation-layout {
+  .allocation-layout,
+  .advisor-layout {
     grid-template-columns: 1fr;
   }
 
@@ -1874,6 +2304,15 @@ body.is-readonly .write-col {
   .rebalance-sum-status {
     width: 100%;
     justify-content: center;
+  }
+
+  .advisor-score-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .advisor-score-box {
+    width: 100%;
   }
 
   .span-2 {

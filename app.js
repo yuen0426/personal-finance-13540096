@@ -122,6 +122,11 @@ const DEFAULT_COMPOUND_PARAMS = {
   years: 15
 };
 
+const GEMINI_API_KEY_STORAGE = "pf_gemini_api_key_v1";
+const GEMINI_ALLOWED_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+const GEMINI_TIMEOUT_MS = 20000;
+const ADVISOR_DEFAULT_PROMPT = "全面財務健檢與三步驟行動計畫";
+
 function createDefaultRebalanceConfig() {
   return {
     targets: { ...REBALANCE_PRESETS.balanced.targets },
@@ -150,11 +155,17 @@ const state = {
   budgetMonthUserSelected: false,
   budgetEditOpen: false,
   rebalanceConfig: createDefaultRebalanceConfig(),
+  advisorLoading: false,
+  advisorAbortController: null,
+  advisorRequestId: 0,
+  advisorLastReportText: "",
+  advisorLastHealth: null,
   charts: {
     doughnut: null,
     bar: null,
     allocation: null,
-    compound: null
+    compound: null,
+    advisorRadar: null
   },
   unsubscribers: {
     ledgers: null,
@@ -175,6 +186,7 @@ const dom = {
   headerSignInBtn: document.getElementById("headerSignInBtn"),
   heroSignInBtn: document.getElementById("heroSignInBtn"),
   signOutBtn: document.getElementById("signOutBtn"),
+  topbarAdvisorJumpBtn: document.getElementById("topbarAdvisorJumpBtn"),
   topbarGoalsJumpBtn: document.getElementById("topbarGoalsJumpBtn"),
   userInfoBox: document.getElementById("userInfoBox"),
   userAvatar: document.getElementById("userAvatar"),
@@ -212,6 +224,36 @@ const dom = {
   // 模組切換
   tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
   moduleSections: Array.from(document.querySelectorAll(".module-section")),
+
+  // AI 智慧財務健檢顧問
+  advisorSection: document.getElementById("advisorSection"),
+  advisorTotalScoreChip: document.getElementById("advisorTotalScoreChip"),
+  advisorGradeChip: document.getElementById("advisorGradeChip"),
+  advisorScoreValue: document.getElementById("advisorScoreValue"),
+  advisorScoreTitle: document.getElementById("advisorScoreTitle"),
+  advisorGradeBadge: document.getElementById("advisorGradeBadge"),
+  advisorScoreSummary: document.getElementById("advisorScoreSummary"),
+  advisorRadarOfflineNotice: document.getElementById("advisorRadarOfflineNotice"),
+  advisorRadarFallback: document.getElementById("advisorRadarFallback"),
+  advisorRadarCard: document.getElementById("advisorRadarCard"),
+  advisorRadarCanvas: document.getElementById("advisorRadarCanvas"),
+  advisorDimensionsList: document.getElementById("advisorDimensionsList"),
+  advisorForm: document.getElementById("advisorForm"),
+  advisorApiKeyInput: document.getElementById("advisorApiKeyInput"),
+  advisorSaveKeyBtn: document.getElementById("advisorSaveKeyBtn"),
+  advisorClearKeyBtn: document.getElementById("advisorClearKeyBtn"),
+  advisorKeyStatus: document.getElementById("advisorKeyStatus"),
+  advisorModelSelect: document.getElementById("advisorModelSelect"),
+  advisorQuickChips: Array.from(document.querySelectorAll(".advisor-quick-chip")),
+  advisorPromptInput: document.getElementById("advisorPromptInput"),
+  advisorRunBtn: document.getElementById("advisorRunBtn"),
+  advisorStatusNotice: document.getElementById("advisorStatusNotice"),
+  advisorResultPlaceholder: document.getElementById("advisorResultPlaceholder"),
+  advisorResultCard: document.getElementById("advisorResultCard"),
+  advisorResultBadge: document.getElementById("advisorResultBadge"),
+  advisorResultTime: document.getElementById("advisorResultTime"),
+  advisorCopyBtn: document.getElementById("advisorCopyBtn"),
+  advisorResultBody: document.getElementById("advisorResultBody"),
 
   // 資產配置與再平衡
   allocationEffectiveTotal: document.getElementById("allocationEffectiveTotal"),
@@ -632,8 +674,10 @@ function subscribeUserLedgers(user) {
         setBudgetEditOpen(false);
         loadRebalanceConfigForLedger(nextId);
         resetEditForms();
+        resetAdvisorDiagnosticState();
         subscribeActiveLedgerData(nextId);
         renderAllocationSection();
+        renderAdvisorHealth();
       } else {
         // 帳本文件本身（例如 usdRate、monthlyBudget 或權限）更新時同步畫面
         syncUsdRateUI();
@@ -644,6 +688,7 @@ function subscribeUserLedgers(user) {
         renderStocks();
         renderAllocationSection();
         renderGoalsSection();
+        renderAdvisorHealth();
         renderOverview();
       }
     },
@@ -669,6 +714,7 @@ function subscribeActiveLedgerData(ledgerId) {
 
   syncUsdRateUI();
   renderGoalsSection();
+  renderAdvisorHealth();
 
   const onSubError = (label) => (err) => {
     console.error(`讀取 ${label} 失敗:`, err);
@@ -695,6 +741,7 @@ function subscribeActiveLedgerData(ledgerId) {
       renderBudgetSection();
       renderAllocationSection();
       renderGoalsSection();
+      renderAdvisorHealth();
       renderOverview();
     },
     onSubError("收支記錄")
@@ -715,6 +762,7 @@ function subscribeActiveLedgerData(ledgerId) {
       renderStocks();
       renderAllocationSection();
       renderGoalsSection();
+      renderAdvisorHealth();
       renderOverview();
     },
     onSubError("股票持倉")
@@ -729,6 +777,7 @@ function subscribeActiveLedgerData(ledgerId) {
       renderFxHoldings();
       renderAllocationSection();
       renderGoalsSection();
+      renderAdvisorHealth();
       renderOverview();
     },
     onSubError("外幣部位")
@@ -746,6 +795,7 @@ function subscribeActiveLedgerData(ledgerId) {
         });
       renderLiabilities();
       renderGoalsSection();
+      renderAdvisorHealth();
       renderOverview();
     },
     onSubError("負債項目")
@@ -762,6 +812,7 @@ function subscribeActiveLedgerData(ledgerId) {
           return bTime - aTime;
         });
       renderGoalsSection();
+      renderAdvisorHealth();
     },
     onSubError("理財目標")
   );
@@ -1322,6 +1373,10 @@ function destroyCharts() {
   if (state.charts.compound) {
     state.charts.compound.destroy();
     state.charts.compound = null;
+  }
+  if (state.charts.advisorRadar) {
+    state.charts.advisorRadar.destroy();
+    state.charts.advisorRadar = null;
   }
 }
 
@@ -2824,6 +2879,1256 @@ function renderCompoundSimulation() {
 }
 
 // ============================================================================
+// 10E. AI 智慧財務健檢顧問（五維健康評分＋Gemini API 串接＋免金鑰降級）
+// ============================================================================
+function clampScore(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round(Math.max(0, Math.min(100, num)));
+}
+
+function getHealthGradeInfo(score) {
+  if (score >= 90) {
+    return {
+      grade: "A+",
+      className: "advisor-grade-aplus",
+      title: "財務體質極佳",
+      summary: "各項指標表現優異，現金流、資產配置與風險控管維持高度平衡。"
+    };
+  }
+  if (score >= 80) {
+    return {
+      grade: "A",
+      className: "advisor-grade-a",
+      title: "財務狀況優良",
+      summary: "整體財務基礎穩固，針對少數偏低維度微調即可邁向滿分配置。"
+    };
+  }
+  if (score >= 65) {
+    return {
+      grade: "B",
+      className: "advisor-grade-b",
+      title: "財務穩健可精進",
+      summary: "具備良好理財基礎，建議優先補強分數偏低的維度以提升抗風險能力。"
+    };
+  }
+  if (score >= 50) {
+    return {
+      grade: "C",
+      className: "advisor-grade-c",
+      title: "財務結構需調整",
+      summary: "部分核心指標偏弱或存在集中／超支訊號，建議近期檢視收支與配置。"
+    };
+  }
+  return {
+    grade: "D",
+    className: "advisor-grade-d",
+    title: "財務風險偏高",
+    summary: "多項指標呈現警戒狀態，建議立即盤點現金流、負債與資產分散度。"
+  };
+}
+
+function getDimensionTone(score) {
+  if (score >= 80) return "good";
+  if (score >= 65) return "mid";
+  if (score >= 45) return "warn";
+  return "danger";
+}
+
+function computeBudgetDisciplineMetrics() {
+  const evaluatedMonth = getDefaultBudgetMonth();
+  const budget = getActiveMonthlyBudget();
+  const hasAnyBudget =
+    budget.totalLimit > 0 || CATEGORIES.expense.some((cat) => (budget.categories[cat] || 0) > 0);
+
+  let totalSpent = 0;
+  const spentByCat = new Map();
+  for (const cat of CATEGORIES.expense) {
+    spentByCat.set(cat, 0);
+  }
+
+  for (const tx of state.transactions) {
+    if (tx.type !== "expense") continue;
+    if (extractMonthFromDate(tx.date) !== evaluatedMonth) continue;
+    const amt = Number(tx.amount) || 0;
+    totalSpent += amt;
+    const cat = spentByCat.has(tx.category) ? tx.category : "其他支出";
+    spentByCat.set(cat, (spentByCat.get(cat) || 0) + amt);
+  }
+
+  const overItems = [];
+  const warnItems = [];
+  let configuredCatCount = 0;
+
+  const totalStatus = evaluateBudgetStatus(totalSpent, budget.totalLimit);
+  if (budget.totalLimit > 0) {
+    if (totalStatus.level === "over") {
+      overItems.push({
+        name: "每月總預算",
+        spent: totalSpent,
+        limit: budget.totalLimit,
+        overAmount: totalStatus.overAmount,
+        pct: totalStatus.pct
+      });
+    } else if (totalStatus.level === "warn") {
+      warnItems.push({
+        name: "每月總預算",
+        spent: totalSpent,
+        limit: budget.totalLimit,
+        pct: totalStatus.pct
+      });
+    }
+  }
+
+  for (const cat of CATEGORIES.expense) {
+    const limit = budget.categories[cat] || 0;
+    if (limit <= 0) continue;
+    configuredCatCount += 1;
+    const spent = spentByCat.get(cat) || 0;
+    const status = evaluateBudgetStatus(spent, limit);
+    if (status.level === "over") {
+      overItems.push({
+        name: cat,
+        spent,
+        limit,
+        overAmount: status.overAmount,
+        pct: status.pct
+      });
+    } else if (status.level === "warn") {
+      warnItems.push({
+        name: cat,
+        spent,
+        limit,
+        pct: status.pct
+      });
+    }
+  }
+
+  return {
+    evaluatedMonth,
+    hasAnyBudget,
+    totalSpent,
+    totalLimit: budget.totalLimit,
+    totalStatus,
+    configuredCatCount,
+    overItems,
+    warnItems
+  };
+}
+
+function computeFinancialHealth() {
+  const snapshot = computeAssetSnapshot();
+  const allocation = computeAssetAllocation();
+  const budgetMetrics = computeBudgetDisciplineMetrics();
+  const { txSum, totalAssets, totalLiabilities, netWorth } = snapshot;
+
+  // 1. 儲蓄能力（儲蓄率 = 收支現金結餘 ÷ 總收入）
+  let savingsScore = 50;
+  let savingsRatePct = null;
+  let savingsRatioText = "尚無收支資料";
+  let savingsComment = "尚未登錄收支紀錄，新增收支後將自動計算真實儲蓄率。";
+  let savingsAlert = "";
+
+  if (txSum.totalIncome <= 0 && txSum.totalExpense > 0) {
+    savingsScore = 15;
+    savingsRatioText = "僅有支出無收入";
+    savingsComment = `累計支出 ${formatTwd(txSum.totalExpense)} 且尚無收入紀錄，現金結餘為負。`;
+    savingsAlert = "現金流赤字";
+  } else if (txSum.totalIncome > 0) {
+    savingsRatePct = (txSum.balance / txSum.totalIncome) * 100;
+    savingsRatioText = `儲蓄率 ${savingsRatePct.toFixed(1)}%`;
+    if (savingsRatePct >= 35) {
+      savingsScore = 100;
+      savingsComment = "儲蓄率表現優異（≥35%），具備充裕資金可投入長期複利。";
+    } else if (savingsRatePct >= 20) {
+      savingsScore = clampScore(80 + ((savingsRatePct - 20) / 15) * 20);
+      savingsComment = "儲蓄率達健康水準（20%～35%），可持續維持穩定存蓄紀律。";
+    } else if (savingsRatePct >= 10) {
+      savingsScore = clampScore(60 + ((savingsRatePct - 10) / 10) * 20);
+      savingsComment = "儲蓄率尚可，建議檢視非必要支出以朝 20% 以上目標邁進。";
+    } else if (savingsRatePct >= 0) {
+      savingsScore = clampScore(40 + (savingsRatePct / 10) * 20);
+      savingsComment = "儲蓄率偏低（低於 10%），緊急預備金與投資資金累積較慢。";
+      savingsAlert = "儲蓄率偏低";
+    } else {
+      savingsScore = clampScore(Math.max(10, 40 + savingsRatePct * 0.6));
+      savingsComment = `目前入不敷出（結餘 ${formatTwd(txSum.balance)}），需優先檢討支出結構。`;
+      savingsAlert = "儲蓄率為負";
+    }
+  }
+
+  // 2. 負債控管（負債比 = 總負債 ÷ 總資產）
+  let debtScore = 100;
+  let debtRatioPct = 0;
+  let debtRatioText = "負債比 0.0%";
+  let debtComment = "目前無任何負債項目，財務槓桿風險極低。";
+  let debtAlert = "";
+
+  if (totalLiabilities > 0) {
+    if (totalAssets <= 0) {
+      debtScore = 10;
+      debtRatioPct = null;
+      debtRatioText = "總資產 ≤ 0（高槓桿警戒）";
+      debtComment = `總負債 ${formatTwd(totalLiabilities)} 高於現有資產，建議優先擬定償債計畫。`;
+      debtAlert = "負債警戒";
+    } else {
+      debtRatioPct = (totalLiabilities / totalAssets) * 100;
+      debtRatioText = `負債比 ${debtRatioPct.toFixed(1)}%`;
+      if (debtRatioPct <= 10) {
+        debtScore = clampScore(90 + ((10 - debtRatioPct) / 10) * 10);
+        debtComment = "負債比低於 10%，償債壓力輕微且財務結構穩健。";
+      } else if (debtRatioPct <= 30) {
+        debtScore = clampScore(72 + ((30 - debtRatioPct) / 20) * 18);
+        debtComment = "負債比處於可控區間（10%～30%），留意分期與貸款利率成本。";
+      } else if (debtRatioPct <= 50) {
+        debtScore = clampScore(50 + ((50 - debtRatioPct) / 20) * 22);
+        debtComment = "負債比略高（30%～50%），建議避免再增加非必要分期負債。";
+        debtAlert = "負債比略高";
+      } else if (debtRatioPct <= 80) {
+        debtScore = clampScore(25 + ((80 - debtRatioPct) / 30) * 25);
+        debtComment = "負債比偏高（50%～80%），應優先清償高利率負債以降低風險。";
+        debtAlert = "負債比偏高";
+      } else {
+        debtScore = clampScore(Math.max(10, 25 - (debtRatioPct - 80) * 0.3));
+        debtComment = "負債比超過 80%，淨資產緩衝極薄，務必立即啟動減債計畫。";
+        debtAlert = "高負債警戒";
+      }
+    }
+  }
+
+  // 3. 投資佈局（投資資產佔比 = (台股 + 美股 + 外幣) ÷ 有效總資產）
+  const assetValueMap = Object.fromEntries(allocation.items.map((item) => [item.key, item.valueTwd]));
+  const investedAssetsTwd =
+    (assetValueMap.twStock || 0) + (assetValueMap.usStock || 0) + (assetValueMap.fx || 0);
+  const investDenominator = allocation.totalEffectiveTwd;
+
+  let investScore = 45;
+  let investRatioPct = null;
+  let investRatioText = "尚無正向資產";
+  let investComment = "尚未建立正向資產，建議先累積緊急預備金再逐步投入市場。";
+  let investAlert = "";
+
+  if (investDenominator > 0) {
+    investRatioPct = (investedAssetsTwd / investDenominator) * 100;
+    investRatioText = `投資資產佔比 ${investRatioPct.toFixed(1)}%`;
+    if (investRatioPct === 0) {
+      investScore = 30;
+      investComment = "資產全數停泊於現金，長期易受通膨稀釋購買力，可考慮定期定額佈局。";
+      investAlert = "尚未配置投資";
+    } else if (investRatioPct < 25) {
+      investScore = clampScore(35 + (investRatioPct / 25) * 27);
+      investComment = "投資資產比重偏低（<25%），保留預備金後可逐步拉高生產性資產。";
+    } else if (investRatioPct < 50) {
+      investScore = clampScore(62 + ((investRatioPct - 25) / 25) * 28);
+      investComment = "已展開多元投資佈局，仍有空間將多餘現金轉為長期複利部位。";
+    } else if (investRatioPct <= 80) {
+      investScore = clampScore(90 + (1 - Math.abs(investRatioPct - 65) / 15) * 10);
+      investComment = "投資資產佔比位於黃金成長區間（50%～80%），兼顧成長與流動性。";
+    } else if (investRatioPct <= 95) {
+      investScore = clampScore(80 + ((95 - investRatioPct) / 15) * 10);
+      investComment = "投資積極度高，建議確認是否保留足額 3～6 個月緊急預備金。";
+    } else {
+      investScore = 72;
+      investComment = "投資佔比超過 95%，現金緩衝極低，遇到突發支出恐被迫變現資產。";
+      investAlert = "現金緩衝偏低";
+    }
+  }
+
+  // 4. 風險分散度（檢視現金／台股／美股／外幣四大類單一最高佔比）
+  let divScore = 50;
+  let maxAssetItem = null;
+  let divRatioText = "尚無資產可評估";
+  let divComment = "尚無正向資產部位，新增多類資產後將自動評估集中度風險。";
+  let divAlert = "";
+
+  if (allocation.totalEffectiveTwd > 0) {
+    maxAssetItem = allocation.items.reduce(
+      (best, item) => (!best || item.currentPct > best.currentPct ? item : best),
+      null
+    );
+    const maxShare = maxAssetItem ? maxAssetItem.currentPct : 0;
+    const maxLabel = maxAssetItem ? maxAssetItem.shortLabel : "-";
+    divRatioText = `最高單一佔比：${maxLabel} ${maxShare.toFixed(1)}%`;
+
+    if (maxShare <= 40) {
+      divScore = clampScore(90 + ((40 - maxShare) / 15) * 10);
+      divComment = `四大資產配置相當均衡（最高 ${maxLabel} 僅佔 ${maxShare.toFixed(1)}%），分散效果佳。`;
+    } else if (maxShare <= 55) {
+      divScore = clampScore(75 + ((55 - maxShare) / 15) * 15);
+      divComment = `分散度良好，${maxLabel} 為主力部位（${maxShare.toFixed(1)}%），風險尚屬可控。`;
+    } else if (maxShare <= 70) {
+      divScore = clampScore(55 + ((70 - maxShare) / 15) * 20);
+      divComment = `部位略為集中於「${maxLabel}」（${maxShare.toFixed(1)}%），建議逐步分散至其他類別。`;
+      divAlert = "集中度略高";
+    } else if (maxShare <= 85) {
+      divScore = clampScore(32 + ((85 - maxShare) / 15) * 23);
+      divComment = `單一類別「${maxLabel}」佔比達 ${maxShare.toFixed(1)}%，波動風險偏高，建議再平衡。`;
+      divAlert = "集中度過高警示";
+    } else {
+      divScore = clampScore(Math.max(15, 32 - (maxShare - 85) * 1.1));
+      divComment = `資產高度集中於「${maxLabel}」（${maxShare.toFixed(1)}%），缺乏跨市場保護傘。`;
+      divAlert = "高度集中警示";
+    }
+  }
+
+  // 5. 預算執行紀律（比對最新有支出月份的預算設定與是否超支）
+  let budgetScore = 60;
+  let budgetRatioText = `${budgetMetrics.evaluatedMonth} 尚未設定預算`;
+  let budgetComment = "尚未設定月度預算上限（中性基準分 60），建議前往「月度預算」設定上限以強化支出紀律。";
+  let budgetAlert = "尚未設定預算";
+
+  if (budgetMetrics.hasAnyBudget) {
+    budgetAlert = "";
+    let penalty = 0;
+    const totalOver = budgetMetrics.totalLimit > 0 && budgetMetrics.totalStatus.level === "over";
+    const totalWarn = budgetMetrics.totalLimit > 0 && budgetMetrics.totalStatus.level === "warn";
+
+    if (totalOver) {
+      const overPct = Math.max(0, (budgetMetrics.totalStatus.pct || 100) - 100);
+      penalty += 25 + Math.min(25, overPct * 0.5);
+    } else if (totalWarn) {
+      penalty += 10;
+    }
+
+    const catOverCount = budgetMetrics.overItems.filter((item) => item.name !== "每月總預算").length;
+    const catWarnCount = budgetMetrics.warnItems.filter((item) => item.name !== "每月總預算").length;
+    penalty += Math.min(45, catOverCount * 12) + Math.min(16, catWarnCount * 4);
+    budgetScore = clampScore(Math.max(15, 100 - penalty));
+
+    if (budgetMetrics.totalLimit > 0) {
+      budgetRatioText = `${budgetMetrics.evaluatedMonth} 總預算執行 ${budgetMetrics.totalStatus.pct.toFixed(1)}%`;
+    } else {
+      budgetRatioText = `${budgetMetrics.evaluatedMonth} 追蹤 ${budgetMetrics.configuredCatCount} 類預算`;
+    }
+
+    if (budgetMetrics.overItems.length > 0) {
+      const names = budgetMetrics.overItems.slice(0, 3).map((i) => i.name).join("、");
+      budgetComment = `${budgetMetrics.evaluatedMonth} 共 ${budgetMetrics.overItems.length} 項超支或達上限（${names}），需控管消費節奏。`;
+      budgetAlert = `${budgetMetrics.overItems.length} 項預算超支`;
+    } else if (budgetMetrics.warnItems.length > 0) {
+      const names = budgetMetrics.warnItems.slice(0, 3).map((i) => i.name).join("、");
+      budgetComment = `${budgetMetrics.evaluatedMonth} 未超支，但 ${names} 已達預算 80% 以上，請留意月底開銷。`;
+      budgetAlert = "接近預算上限";
+    } else {
+      budgetComment = `${budgetMetrics.evaluatedMonth} 所有已設預算項目皆在安全範圍內，支出紀律表現優異。`;
+    }
+  }
+
+  const dimensions = [
+    {
+      key: "savings",
+      label: "儲蓄能力",
+      shortLabel: "儲蓄能力",
+      score: savingsScore,
+      ratioText: savingsRatioText,
+      comment: savingsComment,
+      alert: savingsAlert,
+      tone: getDimensionTone(savingsScore)
+    },
+    {
+      key: "debt",
+      label: "負債控管",
+      shortLabel: "負債控管",
+      score: debtScore,
+      ratioText: debtRatioText,
+      comment: debtComment,
+      alert: debtAlert,
+      tone: getDimensionTone(debtScore)
+    },
+    {
+      key: "investing",
+      label: "投資佈局",
+      shortLabel: "投資佈局",
+      score: investScore,
+      ratioText: investRatioText,
+      comment: investComment,
+      alert: investAlert,
+      tone: getDimensionTone(investScore)
+    },
+    {
+      key: "diversification",
+      label: "風險分散度",
+      shortLabel: "風險分散",
+      score: divScore,
+      ratioText: divRatioText,
+      comment: divComment,
+      alert: divAlert,
+      tone: getDimensionTone(divScore)
+    },
+    {
+      key: "budget",
+      label: "預算執行紀律",
+      shortLabel: "預算紀律",
+      score: budgetScore,
+      ratioText: budgetRatioText,
+      comment: budgetComment,
+      alert: budgetAlert,
+      tone: getDimensionTone(budgetScore)
+    }
+  ];
+
+  const overallScore = clampScore(
+    dimensions.reduce((sum, d) => sum + d.score, 0) / dimensions.length
+  );
+  const gradeInfo = getHealthGradeInfo(overallScore);
+
+  return {
+    overallScore,
+    gradeInfo,
+    dimensions,
+    snapshot,
+    allocation,
+    budgetMetrics,
+    metrics: {
+      savingsRatePct,
+      debtRatioPct,
+      investAssetsTwd: investedAssetsTwd,
+      investRatioPct,
+      maxAssetItem,
+      netWorth
+    }
+  };
+}
+
+function renderAdvisorRadarChart(health) {
+  if (!dom.advisorRadarCanvas) return;
+
+  if (typeof window.Chart === "undefined") {
+    if (state.charts.advisorRadar) {
+      state.charts.advisorRadar.destroy();
+      state.charts.advisorRadar = null;
+    }
+    dom.advisorRadarOfflineNotice.classList.remove("hidden");
+    dom.advisorRadarFallback.classList.remove("hidden");
+    dom.advisorRadarCard.classList.add("hidden");
+
+    const rows = health.dimensions.map((dim) => {
+      const fill = createEl("div", { className: `advisor-bar-fill advisor-fill-${dim.tone}` });
+      fill.style.width = `${dim.score}%`;
+      return createEl("div", { className: "advisor-bar-row" }, [
+        createEl("div", { className: "advisor-bar-head" }, [
+          createEl("span", { text: `${dim.label}（${dim.ratioText}）` }),
+          createEl("span", { text: `${dim.score} / 100` })
+        ]),
+        createEl("div", { className: "advisor-bar-track" }, [fill])
+      ]);
+    });
+    dom.advisorRadarFallback.replaceChildren(...rows);
+    return;
+  }
+
+  dom.advisorRadarOfflineNotice.classList.add("hidden");
+  dom.advisorRadarFallback.classList.add("hidden");
+  dom.advisorRadarCard.classList.remove("hidden");
+
+  if (state.charts.advisorRadar) {
+    state.charts.advisorRadar.destroy();
+    state.charts.advisorRadar = null;
+  }
+
+  const labels = health.dimensions.map((d) => d.shortLabel);
+  const scores = health.dimensions.map((d) => d.score);
+
+  state.charts.advisorRadar = new window.Chart(dom.advisorRadarCanvas, {
+    type: "radar",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: "財務健康評分",
+          data: scores,
+          fill: true,
+          backgroundColor: "rgba(37, 99, 235, 0.18)",
+          borderColor: "#2563eb",
+          borderWidth: 2.5,
+          pointBackgroundColor: "#2563eb",
+          pointBorderColor: "#ffffff",
+          pointBorderWidth: 2,
+          pointRadius: 4,
+          pointHoverRadius: 6
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label(ctx) {
+              const dim = health.dimensions[ctx.dataIndex];
+              if (!dim) return ` ${ctx.raw} 分`;
+              return ` ${dim.label}：${dim.score} 分（${dim.ratioText}）`;
+            }
+          }
+        }
+      },
+      scales: {
+        r: {
+          min: 0,
+          max: 100,
+          ticks: {
+            stepSize: 20,
+            backdropColor: "transparent",
+            color: "#64748b",
+            font: { size: 11 }
+          },
+          grid: {
+            color: "#e2e8f0"
+          },
+          angleLines: {
+            color: "#e2e8f0"
+          },
+          pointLabels: {
+            color: "#1e293b",
+            font: { size: 12, weight: "600" }
+          }
+        }
+      }
+    }
+  });
+}
+
+function renderAdvisorDimensionsList(health) {
+  if (!dom.advisorDimensionsList) return;
+
+  const cards = health.dimensions.map((dim) => {
+    const scoreBadgeClass =
+      dim.tone === "good"
+        ? "badge badge-income"
+        : dim.tone === "mid"
+        ? "badge badge-twd"
+        : dim.tone === "warn"
+        ? "badge badge-viewer"
+        : "badge badge-expense";
+
+    const nameNodes = [createEl("span", { text: dim.label })];
+    if (dim.alert) {
+      nameNodes.push(
+        createEl("span", {
+          className: dim.tone === "danger" ? "badge badge-expense" : "badge badge-viewer",
+          text: dim.alert
+        })
+      );
+    }
+
+    return createEl("article", { className: `advisor-dim-card advisor-dim-card-${dim.tone}` }, [
+      createEl("div", { className: "advisor-dim-top" }, [
+        createEl("div", { className: "advisor-dim-name" }, nameNodes),
+        createEl("div", { className: "advisor-dim-right" }, [
+          createEl("span", { className: "advisor-dim-ratio", text: dim.ratioText }),
+          createEl("span", { className: scoreBadgeClass, text: `${dim.score} 分` })
+        ])
+      ]),
+      createEl("p", { className: "advisor-dim-comment", text: dim.comment })
+    ]);
+  });
+
+  dom.advisorDimensionsList.replaceChildren(...cards);
+}
+
+function renderAdvisorHealth() {
+  if (!dom.advisorSection) return;
+  const health = computeFinancialHealth();
+  state.advisorLastHealth = health;
+
+  const { overallScore, gradeInfo } = health;
+  dom.advisorTotalScoreChip.textContent = `${overallScore} / 100`;
+  dom.advisorGradeChip.className = `badge advisor-grade-badge ${gradeInfo.className}`;
+  dom.advisorGradeChip.textContent = `等級 ${gradeInfo.grade}`;
+
+  dom.advisorScoreValue.textContent = String(overallScore);
+  dom.advisorScoreTitle.textContent = gradeInfo.title;
+  dom.advisorGradeBadge.className = `badge advisor-grade-badge ${gradeInfo.className}`;
+  dom.advisorGradeBadge.textContent = `等級 ${gradeInfo.grade}`;
+  dom.advisorScoreSummary.textContent = gradeInfo.summary;
+
+  renderAdvisorRadarChart(health);
+  renderAdvisorDimensionsList(health);
+}
+
+// Gemini API Key 本機儲存（嚴禁寫入 Firestore）
+function loadSavedGeminiApiKey() {
+  if (!dom.advisorApiKeyInput) return;
+  try {
+    const saved = window.localStorage.getItem(GEMINI_API_KEY_STORAGE) || "";
+    dom.advisorApiKeyInput.value = saved;
+    updateAdvisorKeyStatusUI(Boolean(saved));
+  } catch (err) {
+    console.warn("讀取本機 Gemini API Key 失敗:", err);
+    updateAdvisorKeyStatusUI(false);
+  }
+}
+
+function updateAdvisorKeyStatusUI(isStoredLocally) {
+  if (!dom.advisorKeyStatus) return;
+  dom.advisorKeyStatus.classList.remove("text-positive", "muted-text");
+  if (isStoredLocally) {
+    dom.advisorKeyStatus.classList.add("text-positive");
+    dom.advisorKeyStatus.textContent = "已儲存至本機瀏覽器 localStorage（僅本機可用，未同步至雲端）";
+  } else {
+    dom.advisorKeyStatus.classList.add("muted-text");
+    dom.advisorKeyStatus.textContent = "目前本機未儲存金鑰（可直接輸入單次使用，或留空以本地定量模式診斷）";
+  }
+}
+
+function handleSaveGeminiKey() {
+  const key = String(dom.advisorApiKeyInput?.value || "").trim();
+  if (!key) {
+    showToast("請先輸入 Gemini API Key 再點選儲存至本機", "error");
+    return;
+  }
+  try {
+    window.localStorage.setItem(GEMINI_API_KEY_STORAGE, key);
+    updateAdvisorKeyStatusUI(true);
+    showToast("已將 Gemini API Key 儲存至本機瀏覽器（不會寫入雲端）", "success");
+  } catch (err) {
+    showToast("無法寫入本機瀏覽器儲存空間，可改為直接單次診斷使用", "error");
+  }
+}
+
+function handleClearGeminiKey() {
+  try {
+    window.localStorage.removeItem(GEMINI_API_KEY_STORAGE);
+  } catch (err) {
+    console.warn("清除 localStorage 金鑰失敗:", err);
+  }
+  if (dom.advisorApiKeyInput) {
+    dom.advisorApiKeyInput.value = "";
+  }
+  updateAdvisorKeyStatusUI(false);
+  showToast("已清除本機儲存與輸入框中的 Gemini API Key", "success");
+}
+
+function setAdvisorStatusNotice(message, variant = "info") {
+  if (!dom.advisorStatusNotice) return;
+  if (!message) {
+    dom.advisorStatusNotice.classList.add("hidden");
+    dom.advisorStatusNotice.textContent = "";
+    return;
+  }
+  dom.advisorStatusNotice.className = `alert-banner alert-${variant}`;
+  dom.advisorStatusNotice.textContent = message;
+  dom.advisorStatusNotice.classList.remove("hidden");
+}
+
+function setAdvisorLoadingState(isLoading) {
+  state.advisorLoading = Boolean(isLoading);
+  if (!dom.advisorRunBtn) return;
+  dom.advisorRunBtn.disabled = state.advisorLoading;
+  dom.advisorRunBtn.textContent = state.advisorLoading
+    ? "AI 財務診斷分析中（最多等待 20 秒）…"
+    : "開始 AI 智慧診斷";
+}
+
+function resetAdvisorDiagnosticState() {
+  state.advisorRequestId += 1;
+  if (state.advisorAbortController) {
+    state.advisorAbortController.abort();
+    state.advisorAbortController = null;
+  }
+  setAdvisorLoadingState(false);
+  state.advisorLastReportText = "";
+  setAdvisorStatusNotice("");
+  if (dom.advisorResultCard) {
+    dom.advisorResultCard.classList.add("hidden");
+  }
+  if (dom.advisorResultBody) {
+    dom.advisorResultBody.replaceChildren();
+  }
+  if (dom.advisorResultPlaceholder) {
+    dom.advisorResultPlaceholder.classList.remove("hidden");
+  }
+}
+
+// 建立完全去識別化的彙總財務 JSON（嚴格排除 Email、真實姓名與任何個資）
+function buildDeidentifiedFinancialSummary(health) {
+  const { snapshot, allocation, budgetMetrics, dimensions, overallScore, gradeInfo, metrics } = health;
+  const goalsSummary = state.goals.map((goal) => {
+    const targetAmount = Math.max(1, Math.round(Number(goal.targetAmount) || 0));
+    const currentAmount = Math.round(resolveGoalCurrentAmount(goal, snapshot));
+    const progressPct = Number(((currentAmount / targetAmount) * 100).toFixed(1));
+    return {
+      goalName: String(goal.name || "理財目標").slice(0, 50),
+      fundingMode: GOAL_FUNDING_LABELS[goal.fundingMode] || "手動累積金額",
+      currentAmountTwd: currentAmount,
+      targetAmountTwd: targetAmount,
+      shortfallTwd: Math.max(0, targetAmount - currentAmount),
+      progressPct,
+      targetDate: goal.targetDate || "未設定"
+    };
+  });
+
+  return {
+    currency: "TWD",
+    usdExchangeRate: Number(snapshot.usdRate.toFixed(2)),
+    cashflow: {
+      totalIncomeTwd: Math.round(snapshot.txSum.totalIncome),
+      totalExpenseTwd: Math.round(snapshot.txSum.totalExpense),
+      cashBalanceTwd: Math.round(snapshot.txSum.balance),
+      savingsRatePct:
+        metrics.savingsRatePct === null ? null : Number(metrics.savingsRatePct.toFixed(1))
+    },
+    assets: {
+      totalAssetsTwd: Math.round(snapshot.totalAssets),
+      effectiveAllocationTotalTwd: Math.round(allocation.totalEffectiveTwd),
+      breakdown: allocation.items.map((item) => ({
+        category: item.label,
+        valueTwd: Math.round(item.valueTwd),
+        sharePct: Number(item.currentPct.toFixed(1))
+      })),
+      investmentAssetsTwd: Math.round(metrics.investAssetsTwd),
+      investmentRatioPct:
+        metrics.investRatioPct === null ? null : Number(metrics.investRatioPct.toFixed(1))
+    },
+    liabilities: {
+      totalLiabilitiesTwd: Math.round(snapshot.totalLiabilities),
+      itemCount: state.liabilities.length,
+      debtToAssetPct:
+        metrics.debtRatioPct === null ? null : Number(metrics.debtRatioPct.toFixed(1))
+    },
+    netWorthTwd: Math.round(snapshot.netWorth),
+    budget: {
+      evaluatedMonth: budgetMetrics.evaluatedMonth,
+      hasBudgetConfigured: budgetMetrics.hasAnyBudget,
+      monthlyTotalSpentTwd: Math.round(budgetMetrics.totalSpent),
+      monthlyTotalLimitTwd: Math.round(budgetMetrics.totalLimit),
+      overBudgetItems: budgetMetrics.overItems.map((item) => ({
+        name: item.name,
+        spentTwd: Math.round(item.spent),
+        limitTwd: Math.round(item.limit),
+        overAmountTwd: Math.round(item.overAmount)
+      }))
+    },
+    goals: goalsSummary,
+    healthEvaluation: {
+      overallScore,
+      grade: gradeInfo.grade,
+      dimensions: dimensions.map((d) => ({
+        name: d.label,
+        score: d.score,
+        ratio: d.ratioText,
+        alert: d.alert || "正常"
+      }))
+    }
+  };
+}
+
+async function callGeminiAdvisor(apiKey, model, userQuestion, summary) {
+  const safeModel = GEMINI_ALLOWED_MODELS.includes(model) ? model : "gemini-2.5-flash";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
+
+  const systemText = [
+    "你是一位專業且務實的個人財務健檢顧問，請一律使用繁體中文（台灣用語）與新台幣（NT$）回覆。",
+    "請根據使用者提供的去識別化財務彙總數據與提問，輸出結構清晰、具體可執行的財務健檢建議。",
+    "回覆必須嚴格包含以下三個主標題段落（不可省略）：",
+    "1. 現況亮點",
+    "2. 潛在風險警訊",
+    "3. 具體三步驟改善行動計畫",
+    "每段請條列 2～3 點（第 3 段必須為明確的步驟一、步驟二、步驟三），並引用實際台幣金額與比率數據。請勿使用 HTML 標籤或 Markdown 表格，僅使用純文字標題與條列清單。"
+  ].join("\n");
+
+  const promptText = [
+    `使用者提問：${userQuestion}`,
+    "",
+    "以下是去識別化之個人財務彙總數據（單位：TWD）：",
+    JSON.stringify(summary, null, 2)
+  ].join("\n");
+
+  const controller = new AbortController();
+  state.advisorAbortController = controller;
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, GEMINI_TIMEOUT_MS);
+
+  try {
+    const response = await window.fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemText }]
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: promptText }]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.4,
+          maxOutputTokens: 1600
+        }
+      }),
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      let detail = "";
+      try {
+        const errJson = await response.json();
+        detail = errJson?.error?.message ? `（${errJson.error.message}）` : "";
+      } catch {
+        detail = "";
+      }
+
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
+        throw new Error(`Gemini API 金鑰無效或無存取權限（HTTP ${response.status}）${detail}`);
+      }
+      if (response.status === 429) {
+        throw new Error(`Gemini API 呼叫額度不足或觸發頻率限制（HTTP 429）${detail}`);
+      }
+      throw new Error(`Gemini API 服務回應異常（HTTP ${response.status}）${detail}`);
+    }
+
+    const data = await response.json();
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts)
+      ? parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join("\n").trim()
+      : "";
+
+    if (!text) {
+      throw new Error("Gemini API 未回傳可讀取的文字建議內容");
+    }
+
+    return { text, model: safeModel };
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      if (timedOut) {
+        throw new Error("Gemini API 請求逾時（超過 20 秒未回應）");
+      }
+      const cancelledErr = new Error("請求已取消");
+      cancelledErr.isCancelled = true;
+      throw cancelledErr;
+    }
+    if (err instanceof TypeError) {
+      throw new Error("無法連線至 Gemini API（請檢查網路連線或瀏覽器連線環境）");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (state.advisorAbortController === controller) {
+      state.advisorAbortController = null;
+    }
+  }
+}
+
+// 免金鑰降級模式：依實際五維分數與台幣金額動態產生結構化三段式診斷報告
+function generateLocalDiagnosticReport(health, summary, userQuestion) {
+  const { overallScore, gradeInfo, dimensions, snapshot, allocation, budgetMetrics, metrics } = health;
+  const { txSum, totalAssets, totalLiabilities, netWorth } = snapshot;
+
+  const sortedByHigh = [...dimensions].sort((a, b) => b.score - a.score);
+  const sortedByLow = [...dimensions].sort((a, b) => a.score - b.score);
+  const topDim = sortedByHigh[0];
+  const lowDim1 = sortedByLow[0];
+  const lowDim2 = sortedByLow[1];
+
+  const isFocusConcentration = /集中|分散|風險|配置/.test(userQuestion);
+  const isFocusGoals = /目標|複利|達成|加速/.test(userQuestion);
+
+  // 1. 現況亮點
+  const highlights = [];
+  highlights.push(
+    `綜合財務健康評分為 **${overallScore} / 100 分（等級 ${gradeInfo.grade}・${gradeInfo.title}）**，目前總資產 ${formatTwd(totalAssets)}、總負債 ${formatTwd(totalLiabilities)}、淨資產 ${formatTwd(netWorth)}。`
+  );
+  if (topDim) {
+    highlights.push(
+      `表現最佳維度為「**${topDim.label}**」（${topDim.score} 分，${topDim.ratioText}）：${topDim.comment}`
+    );
+  }
+  if (totalLiabilities <= 0) {
+    highlights.push("目前維持零負債狀態，無額外利息支出壓力，有助將每期結餘全數轉化為資產累積。");
+  } else if (txSum.balance > 0) {
+    highlights.push(
+      `收支維持正向現金流，累積結餘 ${formatTwd(txSum.balance)}（總收入 ${formatTwd(txSum.totalIncome)}、總支出 ${formatTwd(txSum.totalExpense)}）。`
+    );
+  } else if (metrics.investAssetsTwd > 0) {
+    highlights.push(
+      `已建立 ${formatTwd(metrics.investAssetsTwd)} 的投資與外幣部位，開始運用市場複利效果。`
+    );
+  }
+
+  if (summary.goals.length > 0) {
+    const achievedCount = summary.goals.filter((g) => g.progressPct >= 100).length;
+    const leadingGoal = [...summary.goals].sort((a, b) => b.progressPct - a.progressPct)[0];
+    highlights.push(
+      `已設定 ${summary.goals.length} 筆理財目標（已達成 ${achievedCount} 筆），進度最領先為「${leadingGoal.goalName}」（${leadingGoal.progressPct}%，已累積 ${formatTwd(leadingGoal.currentAmountTwd)}）。`
+    );
+  }
+
+  // 2. 潛在風險警訊
+  const risks = [];
+  if (metrics.maxAssetItem && metrics.maxAssetItem.currentPct > 55) {
+    risks.push(
+      `**資產集中度偏高**：單一類別「${metrics.maxAssetItem.label}」金額達 ${formatTwd(metrics.maxAssetItem.valueTwd)}，佔有效配置資產 **${metrics.maxAssetItem.currentPct.toFixed(1)}%**，若該市場或幣別劇烈波動將直接衝擊整體淨值。`
+    );
+  }
+  if (txSum.balance < 0) {
+    risks.push(
+      `**現金流呈負值**：目前收支現金結餘為 ${formatTwd(txSum.balance)}，入不敷出將侵蝕既有儲蓄並阻礙資產累積。`
+    );
+  } else if (metrics.savingsRatePct !== null && metrics.savingsRatePct < 15) {
+    risks.push(
+      `**儲蓄動能偏弱**：目前儲蓄率僅 ${metrics.savingsRatePct.toFixed(1)}%（結餘 ${formatTwd(txSum.balance)}），建議至少拉升至 20% 以上以強化長期複利速度。`
+    );
+  }
+  if (totalLiabilities > 0 && (metrics.debtRatioPct === null || metrics.debtRatioPct >= 30)) {
+    const ratioLabel =
+      metrics.debtRatioPct === null ? "資產低於負債" : `負債比達 ${metrics.debtRatioPct.toFixed(1)}%`;
+    risks.push(
+      `**負債槓桿風險**：總負債達 ${formatTwd(totalLiabilities)}（${ratioLabel}），遇利率變動或收入波動時較易產生現金流壓力。`
+    );
+  }
+  if (!budgetMetrics.hasAnyBudget) {
+    risks.push(
+      `**缺乏月度預算控管**：${budgetMetrics.evaluatedMonth} 尚未設定總預算或分類上限（本月已支出 ${formatTwd(budgetMetrics.totalSpent)}），難以提前偵測消費膨脹。`
+    );
+  } else if (budgetMetrics.overItems.length > 0) {
+    const overText = budgetMetrics.overItems
+      .slice(0, 3)
+      .map((i) => `${i.name}（超支 ${formatTwd(i.overAmount)}）`)
+      .join("、");
+    risks.push(
+      `**預算執行超支**：${budgetMetrics.evaluatedMonth} 共 ${budgetMetrics.overItems.length} 個項目達上限或超支：${overText}。`
+    );
+  }
+  if (risks.length === 0) {
+    risks.push(
+      `目前未出現重大財務紅燈，但相對較弱的維度為「**${lowDim1.label}**」（${lowDim1.score} 分，${lowDim1.ratioText}）與「**${lowDim2.label}**」（${lowDim2.score} 分），建議持續追蹤避免長期偏離。`
+    );
+  }
+
+  // 3. 具體三步驟改善行動計畫
+  const steps = [];
+
+  if (isFocusConcentration && metrics.maxAssetItem && allocation.totalEffectiveTwd > 0) {
+    const excessPct = Math.max(0, metrics.maxAssetItem.currentPct - 45);
+    const shiftTwd = Math.round(allocation.totalEffectiveTwd * (excessPct / 100));
+    const underItems = allocation.items
+      .filter((i) => i.key !== metrics.maxAssetItem.key)
+      .sort((a, b) => a.currentPct - b.currentPct);
+    const targetCat = underItems[0]?.label || "其他低比重資產";
+    steps.push(
+      `**步驟一（降低單一集中度）**：目前「${metrics.maxAssetItem.label}」佔比 ${metrics.maxAssetItem.currentPct.toFixed(1)}%，${
+        shiftTwd > 0
+          ? `建議透過「資產配置與再平衡」模組，將約 ${formatTwd(shiftTwd)} 的新增資金或部位逐步分散至「${targetCat}」，將單一類別比重壓回 45% 以下。`
+          : "建議維持各類資產單一佔比不超過 45%，定期檢視偏離幅度。"
+      }`
+    );
+  } else if (isFocusGoals && summary.goals.length > 0) {
+    const pendingGoal =
+      summary.goals.find((g) => g.shortfallTwd > 0) || summary.goals[0];
+    const monthlyFor3Yr = Math.round(pendingGoal.shortfallTwd / 36);
+    steps.push(
+      `**步驟一（鎖定核心理財目標缺口）**：針對「${pendingGoal.goalName}」（目前達成率 ${pendingGoal.progressPct}%，尚缺 ${formatTwd(pendingGoal.shortfallTwd)}），若計畫 3 年內補齊，每月約需定期定額投入 ${formatTwd(monthlyFor3Yr)}，建議至「複利成長模擬」試算不同年化報酬率下的提早達標年數。`
+    );
+  } else if (!budgetMetrics.hasAnyBudget) {
+    const suggestedBudget = Math.max(
+      15000,
+      Math.round((budgetMetrics.totalSpent || txSum.totalExpense || 20000) * 0.9 / 1000) * 1000
+    );
+    steps.push(
+      `**步驟一（建立月度預算防線）**：立即於「月度預算與超支預警」設定每月總預算上限約 ${formatTwd(suggestedBudget)} 與前三大支出分類上限，將預算紀律由 60 分提升至 85 分以上。`
+    );
+  } else if (budgetMetrics.overItems.length > 0) {
+    const topOver = budgetMetrics.overItems[0];
+    steps.push(
+      `**步驟一（止血超支分類）**：優先針對 ${budgetMetrics.evaluatedMonth} 超支的「${topOver.name}」（實際 ${formatTwd(topOver.spent)}／上限 ${formatTwd(topOver.limit)}），下月先縮減至少 ${formatTwd(Math.max(1000, topOver.overAmount))} 的彈性開銷並每周檢視進度條。`
+    );
+  } else {
+    const targetSaveDelta = Math.max(
+      3000,
+      Math.round(Math.max(0, txSum.totalIncome * 0.25 - txSum.balance) / 500) * 500
+    );
+    steps.push(
+      `**步驟一（優化現金流與儲蓄率）**：以提升儲蓄能力為起點，建議透過固定薪資入帳日自動轉存機制，每月固定提撥約 ${formatTwd(targetSaveDelta)} 作為專屬儲蓄與投資資金。`
+    );
+  }
+
+  // Step 2: 資產配置／負債控管
+  if (totalLiabilities > 0 && (metrics.debtRatioPct === null || metrics.debtRatioPct >= 30)) {
+    const paydownTarget = Math.round(totalLiabilities * 0.2);
+    steps.push(
+      `**步驟二（加速降低負債比）**：目前總負債 ${formatTwd(totalLiabilities)}，建議優先清償利率最高之分期或貸款，設定未來 6～12 個月先償還 ${formatTwd(paydownTarget)}（總負債的 20%），同步停止新增非必要分期。`
+    );
+  } else if (metrics.investRatioPct !== null && metrics.investRatioPct < 50 && allocation.totalEffectiveTwd > 0) {
+    const neededInvestTwd = Math.round(allocation.totalEffectiveTwd * 0.5 - metrics.investAssetsTwd);
+    steps.push(
+      `**步驟二（強化投資佈局與再平衡）**：目前投資資產佔比為 ${metrics.investRatioPct.toFixed(1)}%，保留 3～6 個月生活預備金後，可分批將約 ${formatTwd(Math.max(10000, neededInvestTwd))} 投入台股、美股或外幣資產，並以再平衡試算器控管權重。`
+    );
+  } else if (metrics.maxAssetItem && metrics.maxAssetItem.currentPct > 55 && allocation.totalEffectiveTwd > 0) {
+    const targetTrimTwd = Math.round(
+      allocation.totalEffectiveTwd * ((metrics.maxAssetItem.currentPct - 50) / 100)
+    );
+    steps.push(
+      `**步驟二（執行跨資產分散再平衡）**：針對佔比達 ${metrics.maxAssetItem.currentPct.toFixed(1)}% 的「${metrics.maxAssetItem.label}」，建議透過後續新增資金優先補齊低權重部位（約 ${formatTwd(Math.max(5000, targetTrimTwd))}），逐步降低單一部位曝險。`
+    );
+  } else {
+    steps.push(
+      `**步驟二（維持紀律再平衡）**：目前負債控管（${dimensions[1].score} 分）與配置狀態穩健，建議每季至「資產配置與再平衡」檢視一次，當任一資產偏離目標超過 ±5% 時再調整。`
+    );
+  }
+
+  // Step 3: 長期目標與複利追蹤
+  if (summary.goals.length > 0) {
+    const unfinished = summary.goals.filter((g) => g.shortfallTwd > 0);
+    if (unfinished.length > 0) {
+      const totalGap = unfinished.reduce((s, g) => s + g.shortfallTwd, 0);
+      steps.push(
+        `**步驟三（複利模擬加速達標）**：目前尚有 ${unfinished.length} 筆未完成目標（合計缺口 ${formatTwd(totalGap)}），建議至「理財目標與複利模擬」帶入目前淨資產 ${formatTwd(Math.max(0, netWorth))} 與目標參考線，以年化 6%～8% 規劃定期定額金額並每季覆盤。`
+      );
+    } else {
+      steps.push(
+        `**步驟三（設定下一階段財務里程碑）**：您現有 ${summary.goals.length} 筆理財目標皆已達成，建議新增退休金或被動收入目標，持續透過複利模擬曲線放大長期淨資產。`
+      );
+    }
+  } else {
+    steps.push(
+      `**步驟三（建立可量化的理財目標）**：建議至「理財目標與複利模擬」新增至少 1 筆具體目標（如緊急預備金或第一桶金）並連動淨資產，搭配按月複利曲線明確掌握達標年限。`
+    );
+  }
+
+  return [
+    `（診斷主題：${userQuestion}）`,
+    "",
+    "1. 現況亮點",
+    ...highlights.map((item) => `- ${item}`),
+    "",
+    "2. 潛在風險警訊",
+    ...risks.map((item) => `- ${item}`),
+    "",
+    "3. 具體三步驟改善行動計畫",
+    ...steps.map((item) => `- ${item}`)
+  ].join("\n");
+}
+
+// 安全純文字解析與 DOM 建構（全程嚴禁 innerHTML，徹底防範 XSS）
+function appendInlineFormattedText(parent, text) {
+  const source = String(text || "");
+  const parts = source.split(/(\*\*[^*]+\*\*)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      parent.appendChild(createEl("strong", { text: part.slice(2, -2) }));
+    } else {
+      parent.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
+function renderAdvisorReportBody(container, rawText) {
+  const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+  const fragment = document.createDocumentFragment();
+  let currentList = null;
+
+  const flushList = () => {
+    if (currentList) {
+      fragment.appendChild(currentList);
+      currentList = null;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      continue;
+    }
+
+    // 偵測主標題（例如 "1. 現況亮點"、"## 1. 現況亮點"、"### ..."、"**1. 現況亮點**"）
+    const cleanedHeading = line.replace(/^#{1,6}\s*/, "").replace(/^\*\*(.+)\*\*$/, "$1").trim();
+    const isMainHeading =
+      /^#{1,6}\s+/.test(line) ||
+      /^[1-3][.、]\s*(現況亮點|潛在風險警訊|具體三步驟改善行動計畫|改善行動計畫|風險警訊)/.test(
+        cleanedHeading
+      ) ||
+      /^[一二三]、\s*/.test(cleanedHeading);
+
+    if (isMainHeading) {
+      flushList();
+      fragment.appendChild(createEl("h4", { className: "advisor-report-heading", text: cleanedHeading }));
+      continue;
+    }
+
+    // 偵測項目符號或步驟清單
+    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+    const orderedMatch = line.match(/^(\d+)[.)、]\s+(.+)$/);
+    if (bulletMatch || orderedMatch) {
+      const listTag = bulletMatch ? "ul" : "ol";
+      if (!currentList || currentList.tagName.toLowerCase() !== listTag) {
+        flushList();
+        currentList = createEl(listTag, { className: "advisor-report-list" });
+      }
+      const li = createEl("li");
+      appendInlineFormattedText(li, bulletMatch ? bulletMatch[1] : orderedMatch[2]);
+      currentList.appendChild(li);
+      continue;
+    }
+
+    flushList();
+    const p = createEl("p", { className: "advisor-report-para" });
+    appendInlineFormattedText(p, line);
+    fragment.appendChild(p);
+  }
+
+  flushList();
+  container.replaceChildren(fragment);
+}
+
+function buildCopyableReportText({ modeLabel, timestamp, health, reportBody }) {
+  const dimLines = health.dimensions.map(
+    (d) => `- ${d.label}：${d.score} 分（${d.ratioText}）`
+  );
+  const cleanBody = String(reportBody || "").replace(/\*\*/g, "");
+  return [
+    "【個人金融與資產管理系統｜AI 智慧財務健檢報告】",
+    `診斷模式：${modeLabel}`,
+    `產生時間：${timestamp}`,
+    `綜合財務健康評分：${health.overallScore} / 100（等級 ${health.gradeInfo.grade}・${health.gradeInfo.title}）`,
+    "",
+    "【五維評分明細】",
+    ...dimLines,
+    "",
+    "【財務顧問診斷內容】",
+    cleanBody
+  ].join("\n");
+}
+
+function displayAdvisorResult({ mode, modelName, reportText, health }) {
+  const now = new Date();
+  const timestamp = now.toLocaleString("zh-TW", { hour12: false });
+  const isGemini = mode === "gemini";
+  const modeLabel = isGemini
+    ? `Gemini AI 即時生成（${modelName}）`
+    : "本地定量診斷模式";
+
+  dom.advisorResultBadge.className = isGemini
+    ? "badge badge-advisor-gemini"
+    : "badge badge-advisor-local";
+  dom.advisorResultBadge.textContent = modeLabel;
+  dom.advisorResultTime.textContent = `產生時間：${timestamp}`;
+
+  renderAdvisorReportBody(dom.advisorResultBody, reportText);
+  state.advisorLastReportText = buildCopyableReportText({
+    modeLabel,
+    timestamp,
+    health,
+    reportBody: reportText
+  });
+
+  dom.advisorResultPlaceholder.classList.add("hidden");
+  dom.advisorResultCard.classList.remove("hidden");
+}
+
+async function handleRunAdvisorDiagnostic(event) {
+  event.preventDefault();
+  if (state.advisorLoading) return;
+
+  const health = computeFinancialHealth();
+  state.advisorLastHealth = health;
+  const summary = buildDeidentifiedFinancialSummary(health);
+
+  const userQuestion =
+    String(dom.advisorPromptInput?.value || "").trim() || ADVISOR_DEFAULT_PROMPT;
+  const apiKey = String(dom.advisorApiKeyInput?.value || "").trim();
+  const selectedModel = GEMINI_ALLOWED_MODELS.includes(dom.advisorModelSelect?.value)
+    ? dom.advisorModelSelect.value
+    : "gemini-2.5-flash";
+
+  // 情境 A：未輸入 API Key -> 直接進入免金鑰本地定量診斷模式
+  if (!apiKey) {
+    setAdvisorStatusNotice(
+      "未填入 Gemini API Key，已自動啟用「本地定量診斷模式」，依據目前帳本五維指標與具體金額產生報告。",
+      "info"
+    );
+    const localText = generateLocalDiagnosticReport(health, summary, userQuestion);
+    displayAdvisorResult({
+      mode: "local",
+      modelName: "",
+      reportText: localText,
+      health
+    });
+    showToast("已完成本地定量財務健檢報告", "success");
+    return;
+  }
+
+  // 情境 B：已輸入 API Key -> 呼叫官方 Gemini REST API，失敗時自動降級本地模式
+  const requestId = ++state.advisorRequestId;
+  setAdvisorLoadingState(true);
+  setAdvisorStatusNotice(
+    `正在傳送去識別化財務摘要至 Google Gemini（${selectedModel}）進行診斷…`,
+    "info"
+  );
+
+  try {
+    const result = await callGeminiAdvisor(apiKey, selectedModel, userQuestion, summary);
+    if (requestId !== state.advisorRequestId || !state.user) return;
+    setAdvisorStatusNotice("");
+    displayAdvisorResult({
+      mode: "gemini",
+      modelName: result.model,
+      reportText: result.text,
+      health
+    });
+    showToast(`Gemini AI（${result.model}）已完成財務健檢報告`, "success");
+  } catch (err) {
+    if (requestId !== state.advisorRequestId || err?.isCancelled || !state.user) return;
+    const reason = err?.message || "未知錯誤";
+    setAdvisorStatusNotice(
+      `Gemini API 呼叫失敗：${reason}。系統已自動切換「本地定量診斷模式」為您產出三段式報告。`,
+      "warning"
+    );
+    const fallbackText = generateLocalDiagnosticReport(health, summary, userQuestion);
+    displayAdvisorResult({
+      mode: "local",
+      modelName: "",
+      reportText: fallbackText,
+      health
+    });
+    showToast("Gemini 連線失敗，已自動切換本地定量診斷模式");
+  } finally {
+    if (requestId === state.advisorRequestId) {
+      setAdvisorLoadingState(false);
+    }
+  }
+}
+
+async function handleCopyAdvisorReport() {
+  const text = state.advisorLastReportText;
+  if (!text) {
+    showToast("目前尚無可複製的健檢報告", "error");
+    return;
+  }
+
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const tempArea = createEl("textarea", {
+        attrs: { readonly: "true", "aria-hidden": "true" }
+      });
+      tempArea.value = text;
+      tempArea.style.position = "fixed";
+      tempArea.style.opacity = "0";
+      document.body.appendChild(tempArea);
+      tempArea.select();
+      document.execCommand("copy");
+      tempArea.remove();
+    }
+    showToast("已複製完整財務健檢報告至剪貼簿", "success");
+  } catch (err) {
+    showToast("複製失敗，請手動選取報告文字複製", "error");
+  }
+}
+
+// ============================================================================
 // 11. 股票管理模組（台股 TWD / 美股 USD 分批買入與彙總）
 // ============================================================================
 function syncUsdRateUI() {
@@ -3527,6 +4832,9 @@ function switchModuleTab(moduleKey) {
     const show = moduleKey === "all" || sec.dataset.moduleSection === moduleKey;
     sec.classList.toggle("hidden", !show);
   });
+  if (moduleKey === "all" || moduleKey === "advisor") {
+    renderAdvisorHealth();
+  }
   if (moduleKey === "all" || moduleKey === "transactions") {
     renderCharts();
   }
@@ -3540,6 +4848,7 @@ function switchModuleTab(moduleKey) {
 
 function renderUserHeader(user) {
   if (!user) {
+    dom.topbarAdvisorJumpBtn.classList.add("hidden");
     dom.topbarGoalsJumpBtn.classList.add("hidden");
     dom.userInfoBox.classList.add("hidden");
     dom.signOutBtn.classList.add("hidden");
@@ -3547,6 +4856,7 @@ function renderUserHeader(user) {
     return;
   }
 
+  dom.topbarAdvisorJumpBtn.classList.remove("hidden");
   dom.topbarGoalsJumpBtn.classList.remove("hidden");
   dom.userInfoBox.classList.remove("hidden");
   dom.signOutBtn.classList.remove("hidden");
@@ -3575,6 +4885,12 @@ function bindEvents() {
   dom.headerSignInBtn.addEventListener("click", handleGoogleSignIn);
   dom.heroSignInBtn.addEventListener("click", handleGoogleSignIn);
   dom.signOutBtn.addEventListener("click", handleSignOut);
+  dom.topbarAdvisorJumpBtn.addEventListener("click", () => {
+    if (dom.advisorSection.classList.contains("hidden")) {
+      switchModuleTab("advisor");
+    }
+    dom.advisorSection.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   dom.topbarGoalsJumpBtn.addEventListener("click", () => {
     if (dom.goalsSection.classList.contains("hidden")) {
       switchModuleTab("goals");
@@ -3593,10 +4909,12 @@ function bindEvents() {
     setBudgetEditOpen(false);
     loadRebalanceConfigForLedger(nextId);
     resetEditForms();
+    resetAdvisorDiagnosticState();
     renderLedgerPanel();
     applyPermissionUI();
     subscribeActiveLedgerData(nextId);
     renderAllocationSection();
+    renderAdvisorHealth();
   });
   dom.shareForm.addEventListener("submit", handleShareSubmit);
 
@@ -3604,6 +4922,25 @@ function bindEvents() {
   dom.tabButtons.forEach((btn) => {
     btn.addEventListener("click", () => switchModuleTab(btn.dataset.module));
   });
+
+  // AI 智慧財務健檢顧問
+  dom.advisorSaveKeyBtn.addEventListener("click", handleSaveGeminiKey);
+  dom.advisorClearKeyBtn.addEventListener("click", handleClearGeminiKey);
+  dom.advisorQuickChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const prompt = chip.dataset.prompt || ADVISOR_DEFAULT_PROMPT;
+      dom.advisorPromptInput.value = prompt;
+      dom.advisorQuickChips.forEach((btn) => btn.classList.toggle("active", btn === chip));
+    });
+  });
+  dom.advisorPromptInput.addEventListener("input", () => {
+    const val = dom.advisorPromptInput.value.trim();
+    dom.advisorQuickChips.forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.prompt === val);
+    });
+  });
+  dom.advisorForm.addEventListener("submit", handleRunAdvisorDiagnostic);
+  dom.advisorCopyBtn.addEventListener("click", handleCopyAdvisorReport);
 
   // 資產配置與投資組合再平衡
   dom.rebalancePresetButtons.forEach((btn) => {
@@ -3742,6 +5079,8 @@ function init() {
   resetGoalForm();
   resetCompoundFormDefaults();
   renderGoalsSection();
+  loadSavedGeminiApiKey();
+  renderAdvisorHealth();
   bindEvents();
 
   onAuthStateChanged(auth, async (user) => {
@@ -3751,6 +5090,7 @@ function init() {
     if (!user) {
       cleanupLedgerListeners();
       destroyCharts();
+      resetAdvisorDiagnosticState();
       state.user = null;
       state.userEmail = "";
       state.ledgers = [];
@@ -3769,6 +5109,7 @@ function init() {
       resetGoalForm();
       resetCompoundFormDefaults();
       renderGoalsSection();
+      renderAdvisorHealth();
       dom.budgetForm.classList.add("hidden");
       document.body.classList.remove("is-readonly");
       dom.appContent.classList.add("hidden");

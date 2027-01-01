@@ -22,6 +22,7 @@
       </div>
 
       <div class="auth-controls">
+        <button id="topbarAdvisorJumpBtn" type="button" class="btn btn-outline btn-sm hidden">AI 財務健檢</button>
         <button id="topbarGoalsJumpBtn" type="button" class="btn btn-outline btn-sm hidden">理財目標與複利</button>
         <div id="userInfoBox" class="user-pill hidden">
           <div id="userAvatar" class="user-avatar" aria-hidden="true">U</div>
@@ -202,6 +203,7 @@
       <!-- 模組檢視切換列 -->
       <nav class="module-tabs" aria-label="功能模組切換">
         <button type="button" class="tab-btn active" data-module="all">全部顯示</button>
+        <button type="button" class="tab-btn" data-module="advisor">AI 財務健檢顧問</button>
         <button type="button" class="tab-btn" data-module="allocation">資產配置與再平衡</button>
         <button type="button" class="tab-btn" data-module="goals">理財目標與複利模擬</button>
         <button type="button" class="tab-btn" data-module="transactions">收支記錄與圖表</button>
@@ -209,6 +211,148 @@
         <button type="button" class="tab-btn" data-module="fx">外幣資產</button>
         <button type="button" class="tab-btn" data-module="liabilities">分期試算與負債</button>
       </nav>
+
+      <!-- 2A. AI 智慧財務健檢顧問（五維健康評分＋Gemini API 串接） -->
+      <section id="advisorSection" class="card section-block module-section" data-module-section="advisor" aria-labelledby="advisorHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="advisorHeading">AI 智慧財務健檢顧問</h2>
+            <p class="section-desc">即時定量評估五大財務健康維度並繪製雷達圖，支援串接 Google Gemini AI 或免金鑰本地定量診斷</p>
+          </div>
+          <div class="summary-chips">
+            <span class="chip chip-primary">綜合健康總分：<strong id="advisorTotalScoreChip">0 / 100</strong></span>
+            <span id="advisorGradeChip" class="badge advisor-grade-badge advisor-grade-c">等級 C</span>
+          </div>
+        </div>
+
+        <div class="advisor-layout">
+          <!-- 左半部：五維財務健康評分與雷達圖（無需 API Key） -->
+          <div class="advisor-health-panel">
+            <div class="advisor-score-hero">
+              <div class="advisor-score-box">
+                <span id="advisorScoreValue" class="advisor-score-num">0</span>
+                <span class="advisor-score-max">/ 100</span>
+              </div>
+              <div class="advisor-score-meta">
+                <div class="advisor-score-title-row">
+                  <strong id="advisorScoreTitle">財務健康即時評分</strong>
+                  <span id="advisorGradeBadge" class="badge advisor-grade-badge advisor-grade-c">C</span>
+                </div>
+                <p id="advisorScoreSummary" class="muted-text">依目前帳本收支、資產配置、負債與預算執行情形即時計算。</p>
+              </div>
+            </div>
+
+            <div id="advisorRadarOfflineNotice" class="alert-banner alert-info hidden" role="status">
+              <strong>圖表套件離線降級模式：</strong>
+              無法載入 Chart.js CDN，已自動切換為五維分數長條列表，右側診斷功能仍可正常使用。
+            </div>
+            <div id="advisorRadarFallback" class="advisor-fallback-bars hidden"></div>
+
+            <div id="advisorRadarCard" class="chart-card">
+              <h3 class="sub-heading">五維財務健康雷達圖（即時定量計算）</h3>
+              <div class="chart-canvas-wrap advisor-radar-wrap">
+                <canvas id="advisorRadarCanvas" aria-label="五維財務健康雷達圖"></canvas>
+              </div>
+            </div>
+
+            <div id="advisorDimensionsList" class="advisor-dim-list" aria-label="五大財務健康維度明細"></div>
+          </div>
+
+          <!-- 右半部：AI 智慧顧問診斷（Gemini REST API ＋ 免金鑰降級模式） -->
+          <div class="advisor-ai-panel">
+            <div class="advisor-panel-head">
+              <h3 class="sub-heading">AI 智慧顧問診斷（Gemini REST API ＋ 免金鑰降級）</h3>
+              <p class="muted-text">輸入自有 Gemini API Key 可取得 AI 深度建議；未輸入金鑰或連線失敗時將自動切換本地定量診斷模式。</p>
+            </div>
+
+            <div class="advisor-security-box" role="note">
+              <strong>安全與隱私聲明：</strong>
+              API Key 僅可選擇儲存在您目前瀏覽器的 <code>localStorage</code>，絕不寫入程式碼或雲端 Firestore；呼叫 Gemini 時僅傳送「去識別化」的彙總財務數據，絕不包含 Email、真實姓名或成員名單。
+            </div>
+
+            <form id="advisorForm" class="advisor-form">
+              <div class="form-group">
+                <label for="advisorApiKeyInput">Gemini API Key（選填，密碼遮罩輸入）</label>
+                <div class="advisor-key-row">
+                  <input
+                    id="advisorApiKeyInput"
+                    type="password"
+                    class="form-control"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="貼上您的 Google AI Studio API Key（留空則啟用本地定量模式）"
+                  />
+                  <button id="advisorSaveKeyBtn" type="button" class="btn btn-outline btn-sm">儲存至本機</button>
+                  <button id="advisorClearKeyBtn" type="button" class="btn btn-danger-outline btn-sm">清除金鑰</button>
+                </div>
+                <span id="advisorKeyStatus" class="advisor-key-status muted-text">目前本機未儲存金鑰（留空點擊診斷將自動使用本地定量模式）</span>
+              </div>
+
+              <div class="advisor-model-row">
+                <div class="form-group flex-1">
+                  <label for="advisorModelSelect">Gemini 模型選擇</label>
+                  <select id="advisorModelSelect" class="form-control">
+                    <option value="gemini-2.5-flash" selected>gemini-2.5-flash（預設・快速精準）</option>
+                    <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>快捷診斷提問</label>
+                <div class="advisor-quick-chips" role="group" aria-label="快捷診斷提問">
+                  <button type="button" class="btn btn-outline btn-sm advisor-quick-chip active" data-prompt="全面財務健檢與三步驟行動計畫">
+                    全面財務健檢與三步驟行動計畫
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm advisor-quick-chip" data-prompt="分析我的資產集中度風險">
+                    分析我的資產集中度風險
+                  </button>
+                  <button type="button" class="btn btn-outline btn-sm advisor-quick-chip" data-prompt="如何加速達成理財目標">
+                    如何加速達成理財目標
+                  </button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="advisorPromptInput">自訂提問內容</label>
+                <textarea
+                  id="advisorPromptInput"
+                  class="form-control advisor-textarea"
+                  rows="2"
+                  maxlength="400"
+                  placeholder="輸入您想請財務顧問重點分析的問題…"
+                >全面財務健檢與三步驟行動計畫</textarea>
+              </div>
+
+              <div class="advisor-submit-row">
+                <button id="advisorRunBtn" type="submit" class="btn btn-primary btn-block">
+                  開始 AI 智慧診斷
+                </button>
+              </div>
+            </form>
+
+            <div id="advisorStatusNotice" class="alert-banner alert-info hidden" role="status"></div>
+
+            <div id="advisorResultPlaceholder" class="advisor-placeholder">
+              <strong>尚未產生診斷報告</strong>
+              <p class="muted-text">點選上方快捷提問或輸入自訂問題後，按下「開始 AI 智慧診斷」即可獲得包含「現況亮點」、「潛在風險警訊」與「三步驟改善行動計畫」的結構化建議。</p>
+            </div>
+
+            <div id="advisorResultCard" class="advisor-result-card hidden">
+              <div class="advisor-result-head">
+                <div class="advisor-result-badges">
+                  <span id="advisorResultBadge" class="badge badge-advisor-local">本地定量診斷模式</span>
+                  <span id="advisorResultTime" class="muted-text"></span>
+                </div>
+                <button id="advisorCopyBtn" type="button" class="btn btn-outline btn-sm">
+                  一鍵複製健檢報告
+                </button>
+              </div>
+              <div id="advisorResultBody" class="advisor-result-body"></div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- 2B. 資產配置視覺化與投資組合再平衡試算 -->
       <section id="allocationSection" class="card section-block module-section" data-module-section="allocation" aria-labelledby="allocationHeading">
