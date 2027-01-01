@@ -22,6 +22,7 @@
       </div>
 
       <div class="auth-controls">
+        <button id="topbarGoalsJumpBtn" type="button" class="btn btn-outline btn-sm hidden">理財目標與複利</button>
         <div id="userInfoBox" class="user-pill hidden">
           <div id="userAvatar" class="user-avatar" aria-hidden="true">U</div>
           <div class="user-meta">
@@ -202,6 +203,7 @@
       <nav class="module-tabs" aria-label="功能模組切換">
         <button type="button" class="tab-btn active" data-module="all">全部顯示</button>
         <button type="button" class="tab-btn" data-module="allocation">資產配置與再平衡</button>
+        <button type="button" class="tab-btn" data-module="goals">理財目標與複利模擬</button>
         <button type="button" class="tab-btn" data-module="transactions">收支記錄與圖表</button>
         <button type="button" class="tab-btn" data-module="stocks">股票管理</button>
         <button type="button" class="tab-btn" data-module="fx">外幣資產</button>
@@ -333,6 +335,172 @@
             <p id="rebalanceZeroHint" class="empty-hint hidden">
               目前帳本尚無正向資產且追加投入金額為 NT$ 0，請新增資產或輸入預計追加投入金額以檢視建議操作金額。
             </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2C. 理財目標追蹤與複利成長模擬曲線 -->
+      <section id="goalsSection" class="card section-block module-section" data-module-section="goals" aria-labelledby="goalsHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="goalsHeading">理財目標與複利成長模擬</h2>
+            <p class="section-desc">追蹤多項中長期理財目標進度（支援自動連動淨資產或總資產），並透過按月複利模擬曲線規劃達標藍圖</p>
+          </div>
+          <div class="summary-chips">
+            <span class="chip chip-primary">追蹤目標：<strong id="goalsCountSummary">0 筆</strong></span>
+            <span class="chip chip-income">已達成：<strong id="goalsAchievedSummary">0 筆</strong></span>
+          </div>
+        </div>
+
+        <!-- 上半部：理財目標追蹤（雲端同步） -->
+        <div class="goals-subsection">
+          <div class="subsection-head">
+            <h3 class="sub-heading">理財目標追蹤（雲端同步）</h3>
+            <p class="muted-text">設定目標金額與資金計算方式，連動目前淨資產或總資產時將即時反映帳本最新數值（負數以 NT$ 0 計）。</p>
+          </div>
+
+          <form id="goalForm" class="grid-form write-only" data-write-only="true">
+            <input id="goalEditId" type="hidden" />
+            <div class="form-group">
+              <label for="goalName">目標名稱</label>
+              <input id="goalName" type="text" class="form-control" placeholder="例如：購屋頭期款、緊急預備金" maxlength="50" required />
+            </div>
+            <div class="form-group">
+              <label for="goalTargetAmount">目標金額（TWD）</label>
+              <input id="goalTargetAmount" type="number" class="form-control" min="1" step="any" placeholder="例如：1000000" required />
+            </div>
+            <div class="form-group">
+              <label for="goalTargetDate">目標日期（選填）</label>
+              <input id="goalTargetDate" type="date" class="form-control" />
+            </div>
+            <div class="form-group">
+              <label for="goalFundingMode">資金計算方式</label>
+              <select id="goalFundingMode" class="form-control" required>
+                <option value="netWorth">自動連動目前淨資產</option>
+                <option value="totalAssets">自動連動目前總資產</option>
+                <option value="manual">手動輸入已累積金額</option>
+              </select>
+            </div>
+            <div id="goalManualAmountGroup" class="form-group hidden">
+              <label for="goalManualAmount">已累積金額（TWD）</label>
+              <input id="goalManualAmount" type="number" class="form-control" min="0" step="any" placeholder="0" value="0" />
+            </div>
+            <div id="goalLinkedPreviewGroup" class="form-group">
+              <label>即時連動帶入金額</label>
+              <div id="goalLinkedPreview" class="preview-box">NT$ 0</div>
+            </div>
+            <div class="form-group form-action-end btn-row">
+              <button id="goalSubmitBtn" type="submit" class="btn btn-primary">新增目標</button>
+              <button id="goalCancelEditBtn" type="button" class="btn btn-outline hidden">取消編輯</button>
+            </div>
+          </form>
+
+          <div id="goalCardsGrid" class="goals-grid"></div>
+          <p id="goalEmptyState" class="empty-hint hidden">目前尚未建立任何理財目標，可在上方新增第一筆目標開始追蹤進度。</p>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- 下半部：複利成長模擬曲線（Chart.js 折線圖，唯讀身分亦可自由操作） -->
+        <div class="compound-subsection">
+          <div class="subsection-head">
+            <h3 class="sub-heading">複利成長模擬曲線（按月複利・期末投入）</h3>
+            <p class="muted-text">調整期初本金、每月定期定額投入、年化報酬率與年限，即時模擬長期資產複利成長並對照目標金額參考線。</p>
+          </div>
+
+          <form id="compoundForm" class="compound-form">
+            <div class="compound-params-grid">
+              <div class="form-group compound-principal-group">
+                <label for="compoundPrincipal">期初本金（TWD）</label>
+                <input id="compoundPrincipal" type="number" class="form-control" min="0" step="any" value="0" required />
+                <div class="quick-fill-row">
+                  <button id="fillPrincipalNetWorthBtn" type="button" class="btn btn-outline btn-xs">帶入目前淨資產</button>
+                  <button id="fillPrincipalTotalAssetsBtn" type="button" class="btn btn-outline btn-xs">帶入目前總資產</button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="compoundMonthly">每月定期定額投入（TWD）</label>
+                <input id="compoundMonthly" type="number" class="form-control" min="0" step="any" value="20000" required />
+              </div>
+
+              <div class="form-group">
+                <label for="compoundAnnualRate">預估年化報酬率（%，0～20）</label>
+                <input id="compoundAnnualRate" type="number" class="form-control" min="0" max="20" step="0.1" value="6" required />
+              </div>
+
+              <div class="form-group">
+                <label for="compoundYears">投資年限（年，1～40）</label>
+                <input id="compoundYears" type="number" class="form-control" min="1" max="40" step="1" value="15" required />
+              </div>
+
+              <div class="form-group">
+                <label for="compoundGoalRefSelect">目標金額參考線</label>
+                <select id="compoundGoalRefSelect" class="form-control">
+                  <option value="none">不顯示目標線</option>
+                  <option value="custom">自訂目標金額</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="compoundGoalAmountInput">參考目標金額（TWD）</label>
+                <input id="compoundGoalAmountInput" type="number" class="form-control" min="0" step="any" placeholder="選取上方目標或自行輸入" />
+              </div>
+            </div>
+          </form>
+
+          <div id="compoundInvalidNotice" class="alert-banner alert-danger hidden" role="alert"></div>
+
+          <!-- 4 張複利試算摘要小卡 -->
+          <div class="compound-kpi-grid">
+            <article class="compound-stat-card compound-stat-primary">
+              <span class="compound-stat-label">最終預估總資產</span>
+              <strong id="compoundFinalBalance" class="compound-stat-value">NT$ 0</strong>
+              <span id="compoundFinalSub" class="compound-stat-sub">第 15 年底預估資產</span>
+            </article>
+            <article class="compound-stat-card">
+              <span class="compound-stat-label">累計投入總本金</span>
+              <strong id="compoundTotalPrincipal" class="compound-stat-value">NT$ 0</strong>
+              <span id="compoundPrincipalSub" class="compound-stat-sub">期初本金＋定期定額</span>
+            </article>
+            <article class="compound-stat-card compound-stat-success">
+              <span class="compound-stat-label">累計複利總收益</span>
+              <strong id="compoundTotalGain" class="compound-stat-value">NT$ 0</strong>
+              <span id="compoundGainSub" class="compound-stat-sub">複利投資成長貢獻</span>
+            </article>
+            <article class="compound-stat-card">
+              <span class="compound-stat-label">預計達標年數</span>
+              <strong id="compoundReachYear" class="compound-stat-value">未設定目標</strong>
+              <span id="compoundReachSub" class="compound-stat-sub">請選取上方目標或輸入自訂金額</span>
+            </article>
+          </div>
+
+          <!-- Chart.js 離線降級提示與年度試算摘要表 -->
+          <div id="compoundOfflineNotice" class="alert-banner alert-info hidden" role="status">
+            <strong>圖表套件離線降級模式：</strong>
+            無法載入 Chart.js CDN，已自動切換顯示下方年度複利試算摘要表，所有參數試算仍可正常互動。
+          </div>
+
+          <div id="compoundChartCard" class="chart-card">
+            <h4 class="sub-heading">年度複利成長模擬曲線（折線圖）</h4>
+            <div class="chart-canvas-wrap compound-canvas-wrap">
+              <canvas id="compoundLineCanvas" aria-label="複利成長模擬折線圖"></canvas>
+            </div>
+          </div>
+
+          <div id="compoundFallbackTableWrap" class="table-wrap compound-fallback-wrap hidden">
+            <table class="data-table compact-table">
+              <thead>
+                <tr>
+                  <th>年度</th>
+                  <th class="text-right">累計投入本金</th>
+                  <th class="text-right">累計複利收益</th>
+                  <th class="text-right">預估總資產</th>
+                  <th class="text-right">目標狀態</th>
+                </tr>
+              </thead>
+              <tbody id="compoundFallbackTableBody"></tbody>
+            </table>
           </div>
         </div>
       </section>

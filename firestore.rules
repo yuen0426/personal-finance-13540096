@@ -144,6 +144,21 @@ service cloud.firestore {
           && request.resource.data.amount > 0;
         allow delete: if canWriteLedgerData(ledgerDoc(ledgerId));
       }
+
+      // 子集合：理財目標追蹤
+      match /goals/{goalId} {
+        allow read: if canReadLedgerData(ledgerDoc(ledgerId));
+        allow create, update: if canWriteLedgerData(ledgerDoc(ledgerId))
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.targetAmount is number
+          && request.resource.data.targetAmount > 0
+          && request.resource.data.targetDate is string
+          && request.resource.data.fundingMode in ['netWorth', 'totalAssets', 'manual']
+          && request.resource.data.manualAmount is number
+          && request.resource.data.manualAmount >= 0;
+        allow delete: if canWriteLedgerData(ledgerDoc(ledgerId));
+      }
     }
 
     // 預設拒絕其他所有路徑

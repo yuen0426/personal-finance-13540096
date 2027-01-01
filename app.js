@@ -109,6 +109,19 @@ const REBALANCE_PRESETS = {
 
 const REBALANCE_STORAGE_PREFIX = "pf_rebalance_config_v1_";
 
+const GOAL_FUNDING_LABELS = {
+  netWorth: "連動目前淨資產",
+  totalAssets: "連動目前總資產",
+  manual: "手動累積金額"
+};
+
+const DEFAULT_COMPOUND_PARAMS = {
+  principal: 0,
+  monthly: 20000,
+  annualRate: 6,
+  years: 15
+};
+
 function createDefaultRebalanceConfig() {
   return {
     targets: { ...REBALANCE_PRESETS.balanced.targets },
@@ -129,6 +142,8 @@ const state = {
   stockLots: [],
   fxHoldings: [],
   liabilities: [],
+  goals: [],
+  compoundGoalRef: "none",
   expandedHoldings: new Set(),
   lastInstallmentResult: null,
   budgetMonth: "",
@@ -138,7 +153,8 @@ const state = {
   charts: {
     doughnut: null,
     bar: null,
-    allocation: null
+    allocation: null,
+    compound: null
   },
   unsubscribers: {
     ledgers: null,
@@ -159,6 +175,7 @@ const dom = {
   headerSignInBtn: document.getElementById("headerSignInBtn"),
   heroSignInBtn: document.getElementById("heroSignInBtn"),
   signOutBtn: document.getElementById("signOutBtn"),
+  topbarGoalsJumpBtn: document.getElementById("topbarGoalsJumpBtn"),
   userInfoBox: document.getElementById("userInfoBox"),
   userAvatar: document.getElementById("userAvatar"),
   userName: document.getElementById("userName"),
@@ -222,6 +239,49 @@ const dom = {
   rebalanceTableWrap: document.getElementById("rebalanceTableWrap"),
   rebalanceTableBody: document.getElementById("rebalanceTableBody"),
   rebalanceZeroHint: document.getElementById("rebalanceZeroHint"),
+
+  // 理財目標追蹤與複利成長模擬
+  goalsSection: document.getElementById("goalsSection"),
+  goalsCountSummary: document.getElementById("goalsCountSummary"),
+  goalsAchievedSummary: document.getElementById("goalsAchievedSummary"),
+  goalForm: document.getElementById("goalForm"),
+  goalEditId: document.getElementById("goalEditId"),
+  goalName: document.getElementById("goalName"),
+  goalTargetAmount: document.getElementById("goalTargetAmount"),
+  goalTargetDate: document.getElementById("goalTargetDate"),
+  goalFundingMode: document.getElementById("goalFundingMode"),
+  goalManualAmountGroup: document.getElementById("goalManualAmountGroup"),
+  goalManualAmount: document.getElementById("goalManualAmount"),
+  goalLinkedPreviewGroup: document.getElementById("goalLinkedPreviewGroup"),
+  goalLinkedPreview: document.getElementById("goalLinkedPreview"),
+  goalSubmitBtn: document.getElementById("goalSubmitBtn"),
+  goalCancelEditBtn: document.getElementById("goalCancelEditBtn"),
+  goalCardsGrid: document.getElementById("goalCardsGrid"),
+  goalEmptyState: document.getElementById("goalEmptyState"),
+
+  compoundForm: document.getElementById("compoundForm"),
+  compoundPrincipal: document.getElementById("compoundPrincipal"),
+  fillPrincipalNetWorthBtn: document.getElementById("fillPrincipalNetWorthBtn"),
+  fillPrincipalTotalAssetsBtn: document.getElementById("fillPrincipalTotalAssetsBtn"),
+  compoundMonthly: document.getElementById("compoundMonthly"),
+  compoundAnnualRate: document.getElementById("compoundAnnualRate"),
+  compoundYears: document.getElementById("compoundYears"),
+  compoundGoalRefSelect: document.getElementById("compoundGoalRefSelect"),
+  compoundGoalAmountInput: document.getElementById("compoundGoalAmountInput"),
+  compoundInvalidNotice: document.getElementById("compoundInvalidNotice"),
+  compoundFinalBalance: document.getElementById("compoundFinalBalance"),
+  compoundFinalSub: document.getElementById("compoundFinalSub"),
+  compoundTotalPrincipal: document.getElementById("compoundTotalPrincipal"),
+  compoundPrincipalSub: document.getElementById("compoundPrincipalSub"),
+  compoundTotalGain: document.getElementById("compoundTotalGain"),
+  compoundGainSub: document.getElementById("compoundGainSub"),
+  compoundReachYear: document.getElementById("compoundReachYear"),
+  compoundReachSub: document.getElementById("compoundReachSub"),
+  compoundOfflineNotice: document.getElementById("compoundOfflineNotice"),
+  compoundChartCard: document.getElementById("compoundChartCard"),
+  compoundLineCanvas: document.getElementById("compoundLineCanvas"),
+  compoundFallbackTableWrap: document.getElementById("compoundFallbackTableWrap"),
+  compoundFallbackTableBody: document.getElementById("compoundFallbackTableBody"),
 
   // 收支記錄
   txForm: document.getElementById("txForm"),
@@ -583,6 +643,7 @@ function subscribeUserLedgers(user) {
         renderBudgetSection();
         renderStocks();
         renderAllocationSection();
+        renderGoalsSection();
         renderOverview();
       }
     },
@@ -599,9 +660,15 @@ function subscribeActiveLedgerData(ledgerId) {
   state.stockLots = [];
   state.fxHoldings = [];
   state.liabilities = [];
+  state.goals = [];
+  state.compoundGoalRef = "none";
+  if (dom.compoundGoalAmountInput) {
+    dom.compoundGoalAmountInput.value = "";
+  }
   state.expandedHoldings.clear();
 
   syncUsdRateUI();
+  renderGoalsSection();
 
   const onSubError = (label) => (err) => {
     console.error(`讀取 ${label} 失敗:`, err);
@@ -627,6 +694,7 @@ function subscribeActiveLedgerData(ledgerId) {
       renderCharts();
       renderBudgetSection();
       renderAllocationSection();
+      renderGoalsSection();
       renderOverview();
     },
     onSubError("收支記錄")
@@ -646,6 +714,7 @@ function subscribeActiveLedgerData(ledgerId) {
         });
       renderStocks();
       renderAllocationSection();
+      renderGoalsSection();
       renderOverview();
     },
     onSubError("股票持倉")
@@ -659,6 +728,7 @@ function subscribeActiveLedgerData(ledgerId) {
         .sort((a, b) => String(a.currency || "").localeCompare(String(b.currency || "")));
       renderFxHoldings();
       renderAllocationSection();
+      renderGoalsSection();
       renderOverview();
     },
     onSubError("外幣部位")
@@ -675,12 +745,28 @@ function subscribeActiveLedgerData(ledgerId) {
           return bTime - aTime;
         });
       renderLiabilities();
+      renderGoalsSection();
       renderOverview();
     },
     onSubError("負債項目")
   );
 
-  state.unsubscribers.subcollections = [unsubTx, unsubStocks, unsubFx, unsubLiab];
+  const unsubGoals = onSnapshot(
+    collection(db, "ledgers", ledgerId, "goals"),
+    (snap) => {
+      state.goals = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => {
+          const aTime = a.createdAt?.toMillis?.() || 0;
+          const bTime = b.createdAt?.toMillis?.() || 0;
+          return bTime - aTime;
+        });
+      renderGoalsSection();
+    },
+    onSubError("理財目標")
+  );
+
+  state.unsubscribers.subcollections = [unsubTx, unsubStocks, unsubFx, unsubLiab, unsubGoals];
 }
 
 // ============================================================================
@@ -710,6 +796,7 @@ function applyPermissionUI() {
   // 重新渲染含操作按鈕的清單
   renderTransactions();
   renderBudgetSection();
+  renderGoalsSection();
   renderStocks();
   renderFxHoldings();
   renderLiabilities();
@@ -963,10 +1050,8 @@ function computeLiabilitiesTotal() {
   return state.liabilities.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 }
 
-function renderOverview() {
+function computeAssetSnapshot() {
   const usdRate = getUsdRate();
-  dom.overviewUsdRate.textContent = usdRate.toFixed(2);
-
   const txSum = computeTxSummary();
   const holdings = aggregateStockHoldings();
   const stockCostTwd = holdings.reduce((s, h) => s + h.totalCostTwd, 0);
@@ -978,6 +1063,35 @@ function renderOverview() {
   const totalAssets = txSum.balance + stockValueTwd + fxValueTwd;
   const totalLiabilities = computeLiabilitiesTotal();
   const netWorth = totalAssets - totalLiabilities;
+
+  return {
+    usdRate,
+    txSum,
+    stockCostTwd,
+    stockValueTwd,
+    stockPnlTwd,
+    stockReturnPct,
+    fxValueTwd,
+    totalAssets,
+    totalLiabilities,
+    netWorth
+  };
+}
+
+function renderOverview() {
+  const {
+    usdRate,
+    txSum,
+    stockValueTwd,
+    stockPnlTwd,
+    stockReturnPct,
+    fxValueTwd,
+    totalAssets,
+    totalLiabilities,
+    netWorth
+  } = computeAssetSnapshot();
+
+  dom.overviewUsdRate.textContent = usdRate.toFixed(2);
 
   // 1. 現金結餘
   dom.kpiCash.textContent = formatTwd(txSum.balance);
@@ -1204,6 +1318,10 @@ function destroyCharts() {
   if (state.charts.allocation) {
     state.charts.allocation.destroy();
     state.charts.allocation = null;
+  }
+  if (state.charts.compound) {
+    state.charts.compound.destroy();
+    state.charts.compound = null;
   }
 }
 
@@ -2125,6 +2243,587 @@ function renderAllocationSection() {
 }
 
 // ============================================================================
+// 10D. 理財目標追蹤（雲端同步）與複利成長模擬曲線（Chart.js 折線圖）
+// ============================================================================
+function resolveGoalCurrentAmount(goal, snapshot) {
+  if (goal.fundingMode === "netWorth") {
+    return Math.max(0, Number(snapshot.netWorth) || 0);
+  }
+  if (goal.fundingMode === "totalAssets") {
+    return Math.max(0, Number(snapshot.totalAssets) || 0);
+  }
+  return Math.max(0, Number(goal.manualAmount) || 0);
+}
+
+function formatGoalPct(pct, isAchieved) {
+  if (!Number.isFinite(pct) || pct <= 0) return "0.0%";
+  if (!isAchieved && pct >= 99.95) return "99.9%";
+  return `${pct.toFixed(1)}%`;
+}
+
+function updateGoalFormFundingModeUI() {
+  if (!dom.goalFundingMode) return;
+  const mode = dom.goalFundingMode.value;
+  const isManual = mode === "manual";
+  dom.goalManualAmountGroup.classList.toggle("hidden", !isManual);
+  dom.goalLinkedPreviewGroup.classList.toggle("hidden", isManual);
+  dom.goalManualAmount.required = isManual;
+
+  if (!isManual) {
+    const snapshot = computeAssetSnapshot();
+    const rawVal = mode === "totalAssets" ? snapshot.totalAssets : snapshot.netWorth;
+    const effectiveVal = Math.max(0, Number(rawVal) || 0);
+    dom.goalLinkedPreview.textContent =
+      rawVal < 0 ? `${formatTwd(0)}（原值為負數，以 0 計）` : formatTwd(effectiveVal);
+  }
+}
+
+function resetGoalForm() {
+  if (!dom.goalForm) return;
+  dom.goalEditId.value = "";
+  dom.goalName.value = "";
+  dom.goalTargetAmount.value = "";
+  dom.goalTargetDate.value = "";
+  dom.goalFundingMode.value = "netWorth";
+  dom.goalManualAmount.value = "0";
+  dom.goalSubmitBtn.textContent = "新增目標";
+  dom.goalCancelEditBtn.classList.add("hidden");
+  updateGoalFormFundingModeUI();
+}
+
+function startEditGoal(goal) {
+  if (!canWrite()) return;
+  dom.goalEditId.value = goal.id;
+  dom.goalName.value = goal.name || "";
+  dom.goalTargetAmount.value = goal.targetAmount ?? "";
+  dom.goalTargetDate.value = goal.targetDate || "";
+  dom.goalFundingMode.value =
+    goal.fundingMode === "totalAssets" || goal.fundingMode === "manual"
+      ? goal.fundingMode
+      : "netWorth";
+  dom.goalManualAmount.value = String(Math.max(0, Number(goal.manualAmount) || 0));
+  dom.goalSubmitBtn.textContent = "儲存修改";
+  dom.goalCancelEditBtn.classList.remove("hidden");
+  updateGoalFormFundingModeUI();
+  dom.goalForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function handleGoalSubmit(event) {
+  event.preventDefault();
+  if (!canWrite() || !state.activeLedgerId) {
+    showToast("目前為唯讀權限，無法新增或修改理財目標", "error");
+    return;
+  }
+
+  const name = dom.goalName.value.trim();
+  const targetAmount = Number(dom.goalTargetAmount.value);
+  const targetDate = String(dom.goalTargetDate.value || "").trim();
+  const fundingMode =
+    dom.goalFundingMode.value === "totalAssets" || dom.goalFundingMode.value === "manual"
+      ? dom.goalFundingMode.value
+      : "netWorth";
+  const rawManual = dom.goalManualAmount.value.trim();
+  const manualAmount = fundingMode === "manual" ? (rawManual === "" ? 0 : Number(rawManual)) : 0;
+
+  if (!name || !Number.isFinite(targetAmount) || targetAmount <= 0) {
+    showToast("請輸入目標名稱與大於 0 的目標金額", "error");
+    return;
+  }
+  if (targetDate && !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    showToast("目標日期格式須為 YYYY-MM-DD", "error");
+    return;
+  }
+  if (!Number.isFinite(manualAmount) || manualAmount < 0) {
+    showToast("已累積金額須為大於或等於 0 的數字", "error");
+    return;
+  }
+
+  const editId = dom.goalEditId.value;
+  const payload = {
+    name,
+    targetAmount,
+    targetDate,
+    fundingMode,
+    manualAmount,
+    updatedAt: serverTimestamp()
+  };
+
+  try {
+    if (editId) {
+      await updateDoc(doc(db, "ledgers", state.activeLedgerId, "goals", editId), payload);
+      showToast(`已更新理財目標「${name}」`, "success");
+    } else {
+      await addDoc(collection(db, "ledgers", state.activeLedgerId, "goals"), {
+        ...payload,
+        createdAt: serverTimestamp()
+      });
+      showToast(`已新增理財目標「${name}」`, "success");
+    }
+    resetGoalForm();
+  } catch (err) {
+    console.error("儲存理財目標失敗:", err);
+    if (err.code === "permission-denied") {
+      showToast("儲存失敗：權限不足，請確認已將最新 firestore.rules 發佈至 Firebase 後台。", "error");
+    } else {
+      showToast(`儲存理財目標失敗：${err.message}`, "error");
+    }
+  }
+}
+
+async function handleDeleteGoal(goalId, goalName) {
+  if (!canWrite() || !state.activeLedgerId) return;
+  if (!window.confirm(`確定要刪除理財目標「${goalName}」嗎？`)) return;
+  try {
+    await deleteDoc(doc(db, "ledgers", state.activeLedgerId, "goals", goalId));
+    if (dom.goalEditId.value === goalId) {
+      resetGoalForm();
+    }
+    showToast(`已刪除理財目標「${goalName}」`, "success");
+  } catch (err) {
+    showToast(`刪除理財目標失敗：${err.message}`, "error");
+  }
+}
+
+function renderGoalsSection() {
+  if (!dom.goalCardsGrid) return;
+
+  const snapshot = computeAssetSnapshot();
+  updateGoalFormFundingModeUI();
+
+  const totalCount = state.goals.length;
+  let achievedCount = 0;
+  const writable = canWrite();
+
+  if (totalCount === 0) {
+    dom.goalCardsGrid.replaceChildren();
+    dom.goalEmptyState.classList.remove("hidden");
+  } else {
+    dom.goalEmptyState.classList.add("hidden");
+
+    const cards = state.goals.map((goal) => {
+      const targetAmount = Math.max(1, Number(goal.targetAmount) || 0);
+      const currentAmount = resolveGoalCurrentAmount(goal, snapshot);
+      const pct = (currentAmount / targetAmount) * 100;
+      const isAchieved = currentAmount >= targetAmount;
+      if (isAchieved) achievedCount += 1;
+
+      const barWidth = Math.min(100, Math.max(0, pct));
+      const shortfall = Math.max(0, targetAmount - currentAmount);
+      const pctText = formatGoalPct(pct, isAchieved);
+      const modeLabel = GOAL_FUNDING_LABELS[goal.fundingMode] || GOAL_FUNDING_LABELS.manual;
+
+      const metaBadges = [
+        createEl("span", { className: "badge badge-goal-mode", text: modeLabel })
+      ];
+      if (goal.targetDate) {
+        metaBadges.push(
+          createEl("span", { className: "badge badge-neutral", text: `目標日 ${goal.targetDate}` })
+        );
+      }
+
+      const headRightNodes = [];
+      if (isAchieved) {
+        headRightNodes.push(
+          createEl("span", { className: "badge badge-goal-achieved", text: "已達成" })
+        );
+      }
+
+      const fillBar = createEl("div", {
+        className: isAchieved
+          ? "goal-progress-fill goal-progress-fill-achieved"
+          : "goal-progress-fill"
+      });
+      fillBar.style.width = `${barWidth}%`;
+
+      const footLeftNode = isAchieved
+        ? createEl("span", {
+            className: "text-positive",
+            text:
+              currentAmount > targetAmount
+                ? `已超越目標 ${formatTwd(currentAmount - targetAmount)}`
+                : "已達成目標金額！"
+          })
+        : createEl("span", {
+            className: "muted-text",
+            text: `尚缺 ${formatTwd(shortfall)}`
+          });
+
+      const footChildren = [footLeftNode];
+      if (writable) {
+        footChildren.push(
+          createEl("div", { className: "action-group write-only" }, [
+            createEl("button", {
+              className: "btn btn-outline btn-sm",
+              text: "編輯",
+              attrs: { type: "button" },
+              on: { click: () => startEditGoal(goal) }
+            }),
+            createEl("button", {
+              className: "btn btn-danger-outline btn-sm",
+              text: "刪除",
+              attrs: { type: "button" },
+              on: { click: () => handleDeleteGoal(goal.id, goal.name || "理財目標") }
+            })
+          ])
+        );
+      }
+
+      return createEl(
+        "article",
+        { className: isAchieved ? "goal-card goal-card-achieved" : "goal-card" },
+        [
+          createEl("div", { className: "goal-card-head" }, [
+            createEl("div", { className: "goal-title-group" }, [
+              createEl("span", { className: "goal-name", text: goal.name || "未命名目標" }),
+              createEl("div", { className: "goal-meta-row" }, metaBadges)
+            ]),
+            headRightNodes.length > 0 ? createEl("div", { className: "action-group" }, headRightNodes) : null
+          ]),
+          createEl("div", { className: "goal-metrics-row" }, [
+            createEl("span", {
+              className: "goal-progress-amount",
+              text: `${formatTwd(currentAmount)} / ${formatTwd(targetAmount)}`
+            }),
+            createEl("span", { className: "goal-pct", text: `達成率 ${pctText}` })
+          ]),
+          createEl("div", { className: "goal-progress-track" }, [fillBar]),
+          createEl("div", { className: "goal-card-foot" }, footChildren)
+        ]
+      );
+    });
+
+    dom.goalCardsGrid.replaceChildren(...cards);
+  }
+
+  dom.goalsCountSummary.textContent = `${totalCount} 筆`;
+  dom.goalsAchievedSummary.textContent = `${achievedCount} 筆`;
+
+  syncCompoundGoalRefOptions();
+}
+
+function syncCompoundGoalRefOptions() {
+  if (!dom.compoundGoalRefSelect) return;
+
+  const opts = [
+    createEl("option", { text: "不顯示目標線", attrs: { value: "none" } }),
+    createEl("option", { text: "自訂目標金額", attrs: { value: "custom" } }),
+    ...state.goals.map((g) =>
+      createEl("option", {
+        text: `帶入目標：${g.name}（${formatTwd(g.targetAmount)}）`,
+        attrs: { value: `goal:${g.id}` }
+      })
+    )
+  ];
+  dom.compoundGoalRefSelect.replaceChildren(...opts);
+
+  if (state.compoundGoalRef.startsWith("goal:")) {
+    const goalId = state.compoundGoalRef.slice(5);
+    const matched = state.goals.find((g) => g.id === goalId);
+    if (matched) {
+      dom.compoundGoalRefSelect.value = state.compoundGoalRef;
+      dom.compoundGoalAmountInput.value = String(matched.targetAmount);
+    } else {
+      state.compoundGoalRef = "none";
+      dom.compoundGoalRefSelect.value = "none";
+      dom.compoundGoalAmountInput.value = "";
+    }
+  } else {
+    dom.compoundGoalRefSelect.value = state.compoundGoalRef === "custom" ? "custom" : "none";
+  }
+
+  renderCompoundSimulation();
+}
+
+function resetCompoundFormDefaults() {
+  if (!dom.compoundForm) return;
+  dom.compoundPrincipal.value = String(DEFAULT_COMPOUND_PARAMS.principal);
+  dom.compoundMonthly.value = String(DEFAULT_COMPOUND_PARAMS.monthly);
+  dom.compoundAnnualRate.value = String(DEFAULT_COMPOUND_PARAMS.annualRate);
+  dom.compoundYears.value = String(DEFAULT_COMPOUND_PARAMS.years);
+  state.compoundGoalRef = "none";
+  dom.compoundGoalAmountInput.value = "";
+  syncCompoundGoalRefOptions();
+}
+
+function parseCompoundField(inputEl, fallback = 0) {
+  const raw = String(inputEl?.value ?? "").trim();
+  if (raw === "") return fallback;
+  return Number(raw);
+}
+
+// 按月複利、期末投入公式（完整支援 0% 利率情境）
+function calculateCompoundSchedule({ principal, monthly, annualRate, years }) {
+  const monthlyRate = annualRate / 100 / 12;
+  let balance = principal;
+  let totalPrincipal = principal;
+  const yearly = [
+    {
+      year: 0,
+      balance,
+      principal: totalPrincipal,
+      gain: 0
+    }
+  ];
+
+  for (let y = 1; y <= years; y++) {
+    for (let m = 0; m < 12; m++) {
+      balance = balance * (1 + monthlyRate) + monthly;
+      totalPrincipal += monthly;
+    }
+    const rawGain = balance - totalPrincipal;
+    const gain = Math.abs(rawGain) < 1e-6 ? 0 : rawGain;
+    yearly.push({
+      year: y,
+      balance,
+      principal: totalPrincipal,
+      gain
+    });
+  }
+
+  const finalRow = yearly[yearly.length - 1];
+  return {
+    yearly,
+    finalBalance: finalRow.balance,
+    finalPrincipal: finalRow.principal,
+    finalGain: finalRow.gain
+  };
+}
+
+function renderCompoundFallbackTable(yearly, targetAmount) {
+  const rows = yearly.map((row) => {
+    let statusText = "—";
+    let statusClass = "text-right muted-text";
+    if (targetAmount > 0) {
+      if (row.balance >= targetAmount - 1e-6) {
+        statusText = "已達標";
+        statusClass = "text-right text-positive";
+      } else {
+        statusText = `尚缺 ${formatTwd(targetAmount - row.balance)}`;
+        statusClass = "text-right muted-text";
+      }
+    }
+
+    return createEl("tr", {}, [
+      createEl("td", { text: `第 ${row.year} 年` }),
+      createEl("td", { className: "text-right", text: formatTwd(row.principal) }),
+      createEl("td", { className: "text-right text-positive", text: formatTwd(row.gain) }),
+      createEl("td", { className: "text-right", text: formatTwd(row.balance) }),
+      createEl("td", { className: statusClass, text: statusText })
+    ]);
+  });
+
+  dom.compoundFallbackTableBody.replaceChildren(...rows);
+}
+
+function renderCompoundChart(yearly, targetAmount) {
+  if (typeof window.Chart === "undefined") {
+    if (state.charts.compound) {
+      state.charts.compound.destroy();
+      state.charts.compound = null;
+    }
+    dom.compoundOfflineNotice.classList.remove("hidden");
+    dom.compoundChartCard.classList.add("hidden");
+    dom.compoundFallbackTableWrap.classList.remove("hidden");
+    renderCompoundFallbackTable(yearly, targetAmount);
+    return;
+  }
+
+  dom.compoundOfflineNotice.classList.add("hidden");
+  dom.compoundChartCard.classList.remove("hidden");
+  dom.compoundFallbackTableWrap.classList.add("hidden");
+
+  if (state.charts.compound) {
+    state.charts.compound.destroy();
+    state.charts.compound = null;
+  }
+
+  const labels = yearly.map((row) => `第 ${row.year} 年`);
+  const datasets = [
+    {
+      label: "預估總資產（複利曲線）",
+      data: yearly.map((row) => Math.round(row.balance)),
+      borderColor: "#2563eb",
+      backgroundColor: "rgba(37, 99, 235, 0.12)",
+      borderWidth: 2.5,
+      fill: true,
+      tension: 0.2,
+      pointRadius: yearly.length > 25 ? 2 : 3,
+      pointHoverRadius: 6
+    },
+    {
+      label: "累計投入本金（無投資基準）",
+      data: yearly.map((row) => Math.round(row.principal)),
+      borderColor: "#64748b",
+      backgroundColor: "transparent",
+      borderWidth: 2,
+      fill: false,
+      tension: 0.1,
+      pointRadius: yearly.length > 25 ? 1.5 : 2.5,
+      pointHoverRadius: 5
+    }
+  ];
+
+  if (targetAmount > 0) {
+    datasets.push({
+      label: `目標金額參考線（${formatTwd(targetAmount)}）`,
+      data: yearly.map(() => Math.round(targetAmount)),
+      borderColor: "#059669",
+      backgroundColor: "transparent",
+      borderWidth: 2,
+      borderDash: [8, 5],
+      fill: false,
+      pointRadius: 0,
+      pointHoverRadius: 0
+    });
+  }
+
+  state.charts.compound = new window.Chart(dom.compoundLineCanvas, {
+    type: "line",
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: {
+        mode: "index",
+        intersect: false
+      },
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { boxWidth: 14, padding: 14 }
+        },
+        tooltip: {
+          callbacks: {
+            title(items) {
+              const idx = items?.[0]?.dataIndex ?? 0;
+              const row = yearly[idx];
+              return row ? `第 ${row.year} 年底試算` : "";
+            },
+            label(ctx) {
+              const val = Number(ctx.raw) || 0;
+              return ` ${ctx.dataset.label}：${formatTwd(val)}`;
+            },
+            afterBody(items) {
+              const idx = items?.[0]?.dataIndex ?? 0;
+              const row = yearly[idx];
+              if (!row) return [];
+              const lines = [` 累計複利收益：${formatTwd(row.gain)}`];
+              if (targetAmount > 0) {
+                if (row.balance >= targetAmount - 1e-6) {
+                  lines.push(" 目標狀態：已達成目標");
+                } else {
+                  lines.push(` 距目標尚缺：${formatTwd(targetAmount - row.balance)}`);
+                }
+              }
+              return lines;
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          ticks: {
+            maxRotation: 0,
+            autoSkip: true,
+            maxTicksLimit: 12
+          }
+        },
+        y: {
+          beginAtZero: true,
+          ticks: {
+            callback(value) {
+              return `NT$ ${Number(value).toLocaleString("zh-TW")}`;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+function renderCompoundSimulation() {
+  if (!dom.compoundForm) return;
+
+  const principal = parseCompoundField(dom.compoundPrincipal, 0);
+  const monthly = parseCompoundField(dom.compoundMonthly, 0);
+  const annualRate = parseCompoundField(dom.compoundAnnualRate, 0);
+  const rawYears = parseCompoundField(dom.compoundYears, NaN);
+  const targetAmount = parseCompoundField(dom.compoundGoalAmountInput, 0);
+
+  let errorMsg = "";
+  if (!Number.isFinite(principal) || principal < 0) {
+    errorMsg = "期初本金須為大於或等於 0 的數字。";
+  } else if (!Number.isFinite(monthly) || monthly < 0) {
+    errorMsg = "每月定期定額投入須為大於或等於 0 的數字。";
+  } else if (!Number.isFinite(annualRate) || annualRate < 0 || annualRate > 20) {
+    errorMsg = "預估年化報酬率須介於 0% ～ 20% 之間。";
+  } else if (!Number.isInteger(rawYears) || rawYears < 1 || rawYears > 40) {
+    errorMsg = "投資年限須為 1 ～ 40 之間的整數年。";
+  } else if (!Number.isFinite(targetAmount) || targetAmount < 0) {
+    errorMsg = "參考目標金額須為大於或等於 0 的數字。";
+  }
+
+  if (errorMsg) {
+    dom.compoundInvalidNotice.textContent = errorMsg;
+    dom.compoundInvalidNotice.classList.remove("hidden");
+    dom.compoundFinalBalance.textContent = "-";
+    dom.compoundTotalPrincipal.textContent = "-";
+    dom.compoundTotalGain.textContent = "-";
+    dom.compoundReachYear.textContent = "-";
+    dom.compoundReachYear.className = "compound-stat-value";
+    dom.compoundReachSub.textContent = "請修正上方參數後重新試算";
+    if (state.charts.compound) {
+      state.charts.compound.destroy();
+      state.charts.compound = null;
+    }
+    dom.compoundFallbackTableBody.replaceChildren();
+    return;
+  }
+
+  dom.compoundInvalidNotice.classList.add("hidden");
+  dom.compoundInvalidNotice.textContent = "";
+
+  const years = rawYears;
+  const result = calculateCompoundSchedule({ principal, monthly, annualRate, years });
+  const gainSharePct =
+    result.finalBalance > 0 ? ((result.finalGain / result.finalBalance) * 100).toFixed(1) : "0.0";
+
+  dom.compoundFinalBalance.textContent = formatTwd(result.finalBalance);
+  dom.compoundFinalSub.textContent = `第 ${years} 年底預估總資產（年化 ${annualRate.toFixed(1)}%）`;
+
+  dom.compoundTotalPrincipal.textContent = formatTwd(result.finalPrincipal);
+  dom.compoundPrincipalSub.textContent = `期初 ${formatTwd(principal)} ＋ 每月 ${formatTwd(monthly)} × ${years * 12} 期`;
+
+  dom.compoundTotalGain.textContent = formatTwd(result.finalGain);
+  dom.compoundGainSub.textContent =
+    annualRate === 0
+      ? "0% 利率情境（無複利投資收益）"
+      : `佔最終總資產 ${gainSharePct}%`;
+
+  dom.compoundReachYear.className = "compound-stat-value";
+  if (targetAmount > 0) {
+    const reachedRow = result.yearly.find((row) => row.balance >= targetAmount - 1e-6);
+    if (reachedRow) {
+      dom.compoundReachYear.textContent = `第 ${reachedRow.year} 年達成`;
+      dom.compoundReachYear.classList.add("text-positive");
+      dom.compoundReachSub.textContent =
+        reachedRow.year === 0
+          ? `期初本金已達目標 ${formatTwd(targetAmount)}`
+          : `該年底預估達 ${formatTwd(reachedRow.balance)}（目標 ${formatTwd(targetAmount)}）`;
+    } else {
+      dom.compoundReachYear.textContent = "需提高投入或延長年限";
+      dom.compoundReachYear.classList.add("text-warning");
+      dom.compoundReachSub.textContent = `第 ${years} 年底尚缺 ${formatTwd(targetAmount - result.finalBalance)}`;
+    }
+  } else {
+    dom.compoundReachYear.textContent = "未設定目標";
+    dom.compoundReachSub.textContent = "請選取上方理財目標或輸入自訂金額";
+  }
+
+  renderCompoundChart(result.yearly, targetAmount);
+}
+
+// ============================================================================
 // 11. 股票管理模組（台股 TWD / 美股 USD 分批買入與彙總）
 // ============================================================================
 function syncUsdRateUI() {
@@ -2817,6 +3516,7 @@ function renderLiabilities() {
 function resetEditForms() {
   resetTxForm();
   resetFxForm();
+  resetGoalForm();
 }
 
 function switchModuleTab(moduleKey) {
@@ -2833,16 +3533,21 @@ function switchModuleTab(moduleKey) {
   if (moduleKey === "all" || moduleKey === "allocation") {
     renderAllocationSection();
   }
+  if (moduleKey === "all" || moduleKey === "goals") {
+    renderCompoundSimulation();
+  }
 }
 
 function renderUserHeader(user) {
   if (!user) {
+    dom.topbarGoalsJumpBtn.classList.add("hidden");
     dom.userInfoBox.classList.add("hidden");
     dom.signOutBtn.classList.add("hidden");
     dom.headerSignInBtn.classList.remove("hidden");
     return;
   }
 
+  dom.topbarGoalsJumpBtn.classList.remove("hidden");
   dom.userInfoBox.classList.remove("hidden");
   dom.signOutBtn.classList.remove("hidden");
   dom.headerSignInBtn.classList.add("hidden");
@@ -2866,10 +3571,16 @@ function renderUserHeader(user) {
 }
 
 function bindEvents() {
-  // 登入／登出
+  // 登入／登出與頂部導覽跳轉
   dom.headerSignInBtn.addEventListener("click", handleGoogleSignIn);
   dom.heroSignInBtn.addEventListener("click", handleGoogleSignIn);
   dom.signOutBtn.addEventListener("click", handleSignOut);
+  dom.topbarGoalsJumpBtn.addEventListener("click", () => {
+    if (dom.goalsSection.classList.contains("hidden")) {
+      switchModuleTab("goals");
+    }
+    dom.goalsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   // 帳本切換與權限管理
   dom.ledgerSelect.addEventListener("change", () => {
@@ -2901,6 +3612,62 @@ function bindEvents() {
   dom.rebalanceForm.addEventListener("submit", (e) => e.preventDefault());
   dom.rebalanceForm.addEventListener("input", handleRebalanceInputChange);
   dom.rebalanceForm.addEventListener("change", handleRebalanceInputChange);
+
+  // 理財目標追蹤與複利成長模擬
+  dom.goalFundingMode.addEventListener("change", updateGoalFormFundingModeUI);
+  dom.goalForm.addEventListener("submit", handleGoalSubmit);
+  dom.goalCancelEditBtn.addEventListener("click", resetGoalForm);
+
+  dom.fillPrincipalNetWorthBtn.addEventListener("click", () => {
+    const netWorth = Math.round(Math.max(0, computeAssetSnapshot().netWorth));
+    dom.compoundPrincipal.value = String(netWorth);
+    renderCompoundSimulation();
+    showToast(`已帶入目前淨資產 ${formatTwd(netWorth)} 為期初本金`);
+  });
+  dom.fillPrincipalTotalAssetsBtn.addEventListener("click", () => {
+    const totalAssets = Math.round(Math.max(0, computeAssetSnapshot().totalAssets));
+    dom.compoundPrincipal.value = String(totalAssets);
+    renderCompoundSimulation();
+    showToast(`已帶入目前總資產 ${formatTwd(totalAssets)} 為期初本金`);
+  });
+  dom.compoundGoalRefSelect.addEventListener("change", () => {
+    const val = dom.compoundGoalRefSelect.value;
+    state.compoundGoalRef = val;
+    if (val === "none") {
+      dom.compoundGoalAmountInput.value = "";
+    } else if (val.startsWith("goal:")) {
+      const goalId = val.slice(5);
+      const matched = state.goals.find((g) => g.id === goalId);
+      if (matched) {
+        dom.compoundGoalAmountInput.value = String(matched.targetAmount);
+      }
+    } else if (val === "custom") {
+      dom.compoundGoalAmountInput.focus();
+    }
+    renderCompoundSimulation();
+  });
+  dom.compoundGoalAmountInput.addEventListener("input", () => {
+    const raw = dom.compoundGoalAmountInput.value.trim();
+    if (raw === "") {
+      if (state.compoundGoalRef.startsWith("goal:")) {
+        state.compoundGoalRef = "none";
+        dom.compoundGoalRefSelect.value = "none";
+      }
+    } else if (state.compoundGoalRef !== "custom") {
+      state.compoundGoalRef = "custom";
+      dom.compoundGoalRefSelect.value = "custom";
+    }
+    renderCompoundSimulation();
+  });
+  dom.compoundForm.addEventListener("submit", (e) => e.preventDefault());
+  dom.compoundForm.addEventListener("input", (e) => {
+    if (e.target === dom.compoundGoalAmountInput) return;
+    renderCompoundSimulation();
+  });
+  dom.compoundForm.addEventListener("change", (e) => {
+    if (e.target === dom.compoundGoalRefSelect || e.target === dom.compoundGoalAmountInput) return;
+    renderCompoundSimulation();
+  });
 
   // 收支記錄
   dom.txType.addEventListener("change", () => populateTxCategorySelect(dom.txType.value));
@@ -2972,6 +3739,9 @@ function init() {
   renderInstallmentCalculation();
   syncRebalanceInputsFromState();
   renderAllocationSection();
+  resetGoalForm();
+  resetCompoundFormDefaults();
+  renderGoalsSection();
   bindEvents();
 
   onAuthStateChanged(auth, async (user) => {
@@ -2989,11 +3759,16 @@ function init() {
       state.stockLots = [];
       state.fxHoldings = [];
       state.liabilities = [];
+      state.goals = [];
+      state.compoundGoalRef = "none";
       state.budgetMonth = getCurrentMonthString();
       state.budgetMonthUserSelected = false;
       state.budgetEditOpen = false;
       state.rebalanceConfig = createDefaultRebalanceConfig();
       syncRebalanceInputsFromState();
+      resetGoalForm();
+      resetCompoundFormDefaults();
+      renderGoalsSection();
       dom.budgetForm.classList.add("hidden");
       document.body.classList.remove("is-readonly");
       dom.appContent.classList.add("hidden");
