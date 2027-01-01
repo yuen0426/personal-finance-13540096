@@ -1,0 +1,145 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwnerData(data) {
+      return isSignedIn() && (
+        data.ownerUid == request.auth.uid ||
+        data.ownerEmail == userEmail()
+      );
+    }
+
+    function isEditorData(data) {
+      return isSignedIn() &&
+        data.roles is map &&
+        userEmail() in data.roles &&
+        data.roles[userEmail()] == 'editor';
+    }
+
+    function isViewerData(data) {
+      return isSignedIn() &&
+        data.roles is map &&
+        userEmail() in data.roles &&
+        data.roles[userEmail()] == 'viewer';
+    }
+
+    function canReadLedgerData(data) {
+      return isOwnerData(data) || isEditorData(data) || isViewerData(data);
+    }
+
+    function canWriteLedgerData(data) {
+      return isOwnerData(data) || isEditorData(data);
+    }
+
+    function ledgerDoc(ledgerId) {
+      return get(/databases/$(database)/documents/ledgers/$(ledgerId)).data;
+    }
+
+    match /ledgers/{ledgerId} {
+      // 允許登入者查詢自己的預設帳本 ID（即使尚未建立），或讀取自己有權限的帳本
+      allow get: if isSignedIn() && (
+        ledgerId == request.auth.uid ||
+        (resource != null && canReadLedgerData(resource.data))
+      );
+
+      // 允許登入者透過 where('memberEmails', 'array-contains', userEmail) 列出有權限的帳本
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid ||
+        userEmail() in resource.data.memberEmails
+      );
+
+      // 僅允許登入者以自己的 uid 建立個人帳本
+      allow create: if isSignedIn()
+        && ledgerId == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerEmail == userEmail()
+        && request.resource.data.memberEmails is list
+        && userEmail() in request.resource.data.memberEmails
+        && request.resource.data.roles is map;
+
+      // 擁有者可管理帳本與授權名單（不可竄改 ownerUid / ownerEmail）；
+      // editor 僅可更新 usdRate 與 updatedAt，禁止修改權限名單
+      allow update: if (
+        isOwnerData(resource.data)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.ownerEmail == resource.data.ownerEmail
+        && request.resource.data.memberEmails is list
+        && resource.data.ownerEmail in request.resource.data.memberEmails
+        && request.resource.data.roles is map
+      ) || (
+        isEditorData(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usdRate', 'updatedAt'])
+        && request.resource.data.usdRate is number
+        && request.resource.data.usdRate > 0
+      );
+
+      allow delete: if isOwnerData(resource.data);
+
+      // 子集合：收支記錄
+      match /transactions/{txId} {
+        allow read: if canReadLedgerData(ledgerDoc(ledgerId));
+        allow create, update: if canWriteLedgerData(ledgerDoc(ledgerId))
+          && request.resource.data.type in ['income', 'expense']
+          && request.resource.data.date is string
+          && request.resource.data.category is string
+          && request.resource.data.description is string
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0;
+        allow delete: if canWriteLedgerData(ledgerDoc(ledgerId));
+      }
+
+      // 子集合：股票分批買入紀錄
+      match /stockLots/{lotId} {
+        allow read: if canReadLedgerData(ledgerDoc(ledgerId));
+        allow create, update: if canWriteLedgerData(ledgerDoc(ledgerId))
+          && request.resource.data.symbol is string
+          && request.resource.data.name is string
+          && request.resource.data.market in ['TWD', 'USD']
+          && request.resource.data.buyDate is string
+          && request.resource.data.shares is number
+          && request.resource.data.shares > 0
+          && request.resource.data.buyPrice is number
+          && request.resource.data.buyPrice > 0
+          && request.resource.data.currentPrice is number
+          && request.resource.data.currentPrice >= 0;
+        allow delete: if canWriteLedgerData(ledgerDoc(ledgerId));
+      }
+
+      // 子集合：外幣部位
+      match /fxHoldings/{fxId} {
+        allow read: if canReadLedgerData(ledgerDoc(ledgerId));
+        allow create, update: if canWriteLedgerData(ledgerDoc(ledgerId))
+          && request.resource.data.currency is string
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.rate is number
+          && request.resource.data.rate > 0;
+        allow delete: if canWriteLedgerData(ledgerDoc(ledgerId));
+      }
+
+      // 子集合：負債項目
+      match /liabilities/{liabilityId} {
+        allow read: if canReadLedgerData(ledgerDoc(ledgerId));
+        allow create, update: if canWriteLedgerData(ledgerDoc(ledgerId))
+          && request.resource.data.name is string
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0;
+        allow delete: if canWriteLedgerData(ledgerDoc(ledgerId));
+      }
+    }
+
+    // 預設拒絕其他所有路徑
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
