@@ -85,6 +85,37 @@ const CHART_PALETTE = [
   "#64748b"
 ];
 
+const ALLOCATION_ASSETS = [
+  { key: "cash", label: "收支現金結餘", shortLabel: "現金", color: "#10b981", dotClass: "asset-dot-cash" },
+  { key: "twStock", label: "台股", shortLabel: "台股", color: "#2563eb", dotClass: "asset-dot-tw" },
+  { key: "usStock", label: "美股", shortLabel: "美股", color: "#8b5cf6", dotClass: "asset-dot-us" },
+  { key: "fx", label: "外幣部位", shortLabel: "外幣", color: "#f59e0b", dotClass: "asset-dot-fx" }
+];
+
+const REBALANCE_PRESETS = {
+  balanced: {
+    label: "穩健型",
+    targets: { cash: 20, twStock: 30, usStock: 30, fx: 20 }
+  },
+  growth: {
+    label: "積極成長型",
+    targets: { cash: 10, twStock: 35, usStock: 45, fx: 10 }
+  },
+  conservative: {
+    label: "保守防禦型",
+    targets: { cash: 40, twStock: 20, usStock: 20, fx: 20 }
+  }
+};
+
+const REBALANCE_STORAGE_PREFIX = "pf_rebalance_config_v1_";
+
+function createDefaultRebalanceConfig() {
+  return {
+    targets: { ...REBALANCE_PRESETS.balanced.targets },
+    extraContribution: 0
+  };
+}
+
 // ============================================================================
 // 3. 應用程式狀態
 // ============================================================================
@@ -103,9 +134,11 @@ const state = {
   budgetMonth: "",
   budgetMonthUserSelected: false,
   budgetEditOpen: false,
+  rebalanceConfig: createDefaultRebalanceConfig(),
   charts: {
     doughnut: null,
-    bar: null
+    bar: null,
+    allocation: null
   },
   unsubscribers: {
     ledgers: null,
@@ -162,6 +195,33 @@ const dom = {
   // 模組切換
   tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
   moduleSections: Array.from(document.querySelectorAll(".module-section")),
+
+  // 資產配置與再平衡
+  allocationEffectiveTotal: document.getElementById("allocationEffectiveTotal"),
+  allocationTargetTotal: document.getElementById("allocationTargetTotal"),
+  allocationUsdRate: document.getElementById("allocationUsdRate"),
+  allocationNegCashNotice: document.getElementById("allocationNegCashNotice"),
+  allocationNegCashText: document.getElementById("allocationNegCashText"),
+  allocationOfflineNotice: document.getElementById("allocationOfflineNotice"),
+  allocationTextFallback: document.getElementById("allocationTextFallback"),
+  allocationChartCard: document.getElementById("allocationChartCard"),
+  allocationDoughnutCanvas: document.getElementById("allocationDoughnutCanvas"),
+  allocationChartEmpty: document.getElementById("allocationChartEmpty"),
+  allocationBreakdownList: document.getElementById("allocationBreakdownList"),
+  rebalancePresetButtons: Array.from(document.querySelectorAll(".preset-btn")),
+  rebalanceForm: document.getElementById("rebalanceForm"),
+  rebalanceTargetInputs: {
+    cash: document.getElementById("rebalanceTargetCash"),
+    twStock: document.getElementById("rebalanceTargetTwStock"),
+    usStock: document.getElementById("rebalanceTargetUsStock"),
+    fx: document.getElementById("rebalanceTargetFx")
+  },
+  rebalanceExtraInput: document.getElementById("rebalanceExtraInput"),
+  rebalanceSumStatus: document.getElementById("rebalanceSumStatus"),
+  rebalanceInvalidNotice: document.getElementById("rebalanceInvalidNotice"),
+  rebalanceTableWrap: document.getElementById("rebalanceTableWrap"),
+  rebalanceTableBody: document.getElementById("rebalanceTableBody"),
+  rebalanceZeroHint: document.getElementById("rebalanceZeroHint"),
 
   // 收支記錄
   txForm: document.getElementById("txForm"),
@@ -510,8 +570,10 @@ function subscribeUserLedgers(user) {
       if (ledgerChanged && nextId) {
         state.budgetMonthUserSelected = false;
         setBudgetEditOpen(false);
+        loadRebalanceConfigForLedger(nextId);
         resetEditForms();
         subscribeActiveLedgerData(nextId);
+        renderAllocationSection();
       } else {
         // 帳本文件本身（例如 usdRate、monthlyBudget 或權限）更新時同步畫面
         syncUsdRateUI();
@@ -520,6 +582,7 @@ function subscribeUserLedgers(user) {
         }
         renderBudgetSection();
         renderStocks();
+        renderAllocationSection();
         renderOverview();
       }
     },
@@ -563,6 +626,7 @@ function subscribeActiveLedgerData(ledgerId) {
       renderTransactions();
       renderCharts();
       renderBudgetSection();
+      renderAllocationSection();
       renderOverview();
     },
     onSubError("收支記錄")
@@ -581,6 +645,7 @@ function subscribeActiveLedgerData(ledgerId) {
           return bTime - aTime;
         });
       renderStocks();
+      renderAllocationSection();
       renderOverview();
     },
     onSubError("股票持倉")
@@ -593,6 +658,7 @@ function subscribeActiveLedgerData(ledgerId) {
         .map((d) => ({ id: d.id, ...d.data() }))
         .sort((a, b) => String(a.currency || "").localeCompare(String(b.currency || "")));
       renderFxHoldings();
+      renderAllocationSection();
       renderOverview();
     },
     onSubError("外幣部位")
@@ -1135,6 +1201,10 @@ function destroyCharts() {
     state.charts.bar.destroy();
     state.charts.bar = null;
   }
+  if (state.charts.allocation) {
+    state.charts.allocation.destroy();
+    state.charts.allocation = null;
+  }
 }
 
 function renderCharts() {
@@ -1650,6 +1720,408 @@ function renderBudgetSection() {
 
   // 各支出分類進度網格
   dom.budgetCategoryGrid.replaceChildren(...catCards);
+}
+
+// ============================================================================
+// 10C. 資產配置視覺化與投資組合再平衡試算模組（localStorage 依 ledgerId 儲存）
+// ============================================================================
+function getRebalanceStorageKey(ledgerId) {
+  return `${REBALANCE_STORAGE_PREFIX}${ledgerId}`;
+}
+
+function sanitizeRebalanceConfig(raw) {
+  const defaults = createDefaultRebalanceConfig();
+  if (!raw || typeof raw !== "object") return defaults;
+
+  const targets = {};
+  for (const asset of ALLOCATION_ASSETS) {
+    const val = Number(raw.targets?.[asset.key]);
+    targets[asset.key] = Number.isFinite(val) && val >= 0 ? val : defaults.targets[asset.key];
+  }
+  const extraNum = Number(raw.extraContribution);
+  const extraContribution = Number.isFinite(extraNum) && extraNum >= 0 ? extraNum : 0;
+
+  return { targets, extraContribution };
+}
+
+function loadRebalanceConfigForLedger(ledgerId) {
+  let config = createDefaultRebalanceConfig();
+  if (ledgerId) {
+    try {
+      const saved = window.localStorage.getItem(getRebalanceStorageKey(ledgerId));
+      if (saved) {
+        config = sanitizeRebalanceConfig(JSON.parse(saved));
+      }
+    } catch (err) {
+      console.warn("讀取再平衡 localStorage 設定失敗，將使用預設穩健型配置:", err);
+    }
+  }
+  state.rebalanceConfig = config;
+  syncRebalanceInputsFromState();
+}
+
+function saveRebalanceConfigForLedger(ledgerId, config) {
+  if (!ledgerId) return;
+  try {
+    window.localStorage.setItem(getRebalanceStorageKey(ledgerId), JSON.stringify(config));
+  } catch (err) {
+    console.warn("儲存再平衡設定至 localStorage 失敗:", err);
+  }
+}
+
+function syncRebalanceInputsFromState() {
+  const { targets, extraContribution } = state.rebalanceConfig;
+  for (const asset of ALLOCATION_ASSETS) {
+    const input = dom.rebalanceTargetInputs[asset.key];
+    if (input) {
+      input.value = String(targets[asset.key] ?? 0);
+    }
+  }
+  if (dom.rebalanceExtraInput) {
+    dom.rebalanceExtraInput.value = String(extraContribution ?? 0);
+  }
+  updateActivePresetButtons();
+}
+
+function updateActivePresetButtons() {
+  const { targets } = state.rebalanceConfig;
+  dom.rebalancePresetButtons.forEach((btn) => {
+    const preset = REBALANCE_PRESETS[btn.dataset.preset];
+    if (!preset) return;
+    const isMatch = ALLOCATION_ASSETS.every((asset) => {
+      const cur = Number(targets[asset.key]);
+      return Number.isFinite(cur) && Math.abs(cur - preset.targets[asset.key]) < 0.001;
+    });
+    btn.classList.toggle("active", isMatch);
+  });
+}
+
+function applyRebalancePreset(presetKey) {
+  const preset = REBALANCE_PRESETS[presetKey];
+  if (!preset) return;
+  state.rebalanceConfig = {
+    ...state.rebalanceConfig,
+    targets: { ...preset.targets }
+  };
+  syncRebalanceInputsFromState();
+  saveRebalanceConfigForLedger(state.activeLedgerId, state.rebalanceConfig);
+  renderAllocationSection();
+  showToast(`已套用「${preset.label}」目標資產配置`, "success");
+}
+
+function parseRebalanceInputNumber(inputEl) {
+  const raw = String(inputEl?.value ?? "").trim();
+  if (raw === "") return 0;
+  return Number(raw);
+}
+
+function handleRebalanceInputChange() {
+  const targets = {};
+  let hasInvalidTarget = false;
+
+  for (const asset of ALLOCATION_ASSETS) {
+    const val = parseRebalanceInputNumber(dom.rebalanceTargetInputs[asset.key]);
+    if (!Number.isFinite(val) || val < 0 || val > 100) {
+      hasInvalidTarget = true;
+    }
+    targets[asset.key] = val;
+  }
+
+  const extraVal = parseRebalanceInputNumber(dom.rebalanceExtraInput);
+  const hasInvalidExtra = !Number.isFinite(extraVal) || extraVal < 0;
+
+  state.rebalanceConfig = {
+    targets,
+    extraContribution: extraVal
+  };
+  updateActivePresetButtons();
+
+  // 僅於輸入值本身合法（非負數、目標 <= 100）時寫入 localStorage，保留使用者調整中的狀態
+  if (!hasInvalidTarget && !hasInvalidExtra) {
+    saveRebalanceConfigForLedger(state.activeLedgerId, state.rebalanceConfig);
+  }
+  renderAllocationSection();
+}
+
+function computeAssetAllocation() {
+  const usdRate = getUsdRate();
+  const txSum = computeTxSummary();
+  const rawCashTwd = txSum.balance;
+  const effectiveCashTwd = Math.max(0, rawCashTwd);
+  const hasNegativeCash = rawCashTwd < 0;
+
+  const holdings = aggregateStockHoldings();
+  let twStockTwd = 0;
+  let usStockTwd = 0;
+  for (const h of holdings) {
+    if (h.market === "USD") usStockTwd += h.marketValueTwd;
+    else twStockTwd += h.marketValueTwd;
+  }
+
+  const fxTwd = computeFxTotalTwd();
+  const values = {
+    cash: effectiveCashTwd,
+    twStock: Math.max(0, twStockTwd),
+    usStock: Math.max(0, usStockTwd),
+    fx: Math.max(0, fxTwd)
+  };
+  const totalEffectiveTwd = values.cash + values.twStock + values.usStock + values.fx;
+
+  const items = ALLOCATION_ASSETS.map((asset) => {
+    const valueTwd = values[asset.key];
+    const currentPct = totalEffectiveTwd > 0 ? (valueTwd / totalEffectiveTwd) * 100 : 0;
+    return {
+      ...asset,
+      valueTwd,
+      currentPct
+    };
+  });
+
+  return {
+    usdRate,
+    rawCashTwd,
+    effectiveCashTwd,
+    hasNegativeCash,
+    totalEffectiveTwd,
+    items
+  };
+}
+
+function formatAllocationPct(value, showSign = false) {
+  const num = Number(value) || 0;
+  const normalized = Math.abs(num) < 0.005 ? 0 : num;
+  const sign = showSign && normalized > 0 ? "+" : "";
+  return `${sign}${normalized.toFixed(1)}%`;
+}
+
+function renderAllocationChart(allocation) {
+  const { totalEffectiveTwd, items } = allocation;
+
+  // 若 Chart.js CDN 離線未載入 -> 顯示純文字佔比摘要
+  if (typeof window.Chart === "undefined") {
+    if (state.charts.allocation) {
+      state.charts.allocation.destroy();
+      state.charts.allocation = null;
+    }
+    dom.allocationOfflineNotice.classList.remove("hidden");
+    dom.allocationTextFallback.classList.remove("hidden");
+    dom.allocationChartCard.classList.add("hidden");
+
+    const fallbackNodes = [
+      createEl("strong", {
+        text: `四大資產配置純文字摘要（有效配置總資產：${formatTwd(totalEffectiveTwd)}）`
+      }),
+      createEl(
+        "ul",
+        {},
+        items.map((item) =>
+          createEl("li", {
+            text: `${item.label}：${formatTwd(item.valueTwd)}（佔比 ${formatAllocationPct(item.currentPct)}）`
+          })
+        )
+      )
+    ];
+    dom.allocationTextFallback.replaceChildren(...fallbackNodes);
+    return;
+  }
+
+  dom.allocationOfflineNotice.classList.add("hidden");
+  dom.allocationTextFallback.classList.add("hidden");
+  dom.allocationChartCard.classList.remove("hidden");
+
+  if (state.charts.allocation) {
+    state.charts.allocation.destroy();
+    state.charts.allocation = null;
+  }
+
+  if (totalEffectiveTwd <= 0) {
+    dom.allocationChartEmpty.classList.remove("hidden");
+    return;
+  }
+
+  dom.allocationChartEmpty.classList.add("hidden");
+  state.charts.allocation = new window.Chart(dom.allocationDoughnutCanvas, {
+    type: "doughnut",
+    data: {
+      labels: items.map((item) => item.label),
+      datasets: [
+        {
+          data: items.map((item) => item.valueTwd),
+          backgroundColor: items.map((item) => item.color),
+          borderWidth: 2,
+          borderColor: "#ffffff"
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: "58%",
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: { boxWidth: 12, padding: 12 }
+        },
+        tooltip: {
+          callbacks: {
+            label(ctx) {
+              const val = Number(ctx.raw) || 0;
+              const pct = totalEffectiveTwd > 0 ? ((val / totalEffectiveTwd) * 100).toFixed(1) : "0.0";
+              return ` ${ctx.label}：${formatTwd(val)}（佔比 ${pct}%）`;
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
+function renderAllocationBreakdown(allocation) {
+  const nodes = allocation.items.map((item) => {
+    const labelText =
+      item.key === "cash" && allocation.hasNegativeCash
+        ? `${item.label}（負數以 0 計）`
+        : item.label;
+
+    return createEl("li", { className: "allocation-breakdown-item" }, [
+      createEl("span", { className: "allocation-breakdown-label" }, [
+        createEl("span", { className: `asset-dot ${item.dotClass}`, attrs: { "aria-hidden": "true" } }),
+        labelText
+      ]),
+      createEl("strong", { className: "allocation-breakdown-val", text: formatTwd(item.valueTwd) }),
+      createEl("span", {
+        className: "allocation-breakdown-pct",
+        text: `目前佔比 ${formatAllocationPct(item.currentPct)}`
+      })
+    ]);
+  });
+  dom.allocationBreakdownList.replaceChildren(...nodes);
+}
+
+function renderRebalanceCalculator(allocation) {
+  const { targets, extraContribution } = state.rebalanceConfig;
+  let targetSum = 0;
+  let invalidTarget = false;
+
+  for (const asset of ALLOCATION_ASSETS) {
+    const val = Number(targets[asset.key]);
+    if (!Number.isFinite(val) || val < 0 || val > 100) {
+      invalidTarget = true;
+    } else {
+      targetSum += val;
+    }
+  }
+
+  const extraNum = Number(extraContribution);
+  const invalidExtra = !Number.isFinite(extraNum) || extraNum < 0;
+  const sumDiff = targetSum - 100;
+  const isSumValid = !invalidTarget && Math.abs(sumDiff) <= 0.001;
+  const isValidAll = isSumValid && !invalidExtra;
+
+  // 更新總和狀態列
+  dom.rebalanceSumStatus.classList.remove("rebalance-status-valid", "rebalance-status-invalid");
+  if (invalidTarget) {
+    dom.rebalanceSumStatus.classList.add("rebalance-status-invalid");
+    dom.rebalanceSumStatus.textContent = "目標佔比須介於 0% ～ 100%";
+  } else if (!isSumValid) {
+    dom.rebalanceSumStatus.classList.add("rebalance-status-invalid");
+    const diffAbs = Math.abs(sumDiff).toFixed(1);
+    const direction = sumDiff > 0 ? `超出 ${diffAbs}%` : `尚差 ${diffAbs}%`;
+    dom.rebalanceSumStatus.textContent = `目標佔比總和：${targetSum.toFixed(1)}%（${direction}，須剛好為 100%）`;
+  } else if (invalidExtra) {
+    dom.rebalanceSumStatus.classList.add("rebalance-status-invalid");
+    dom.rebalanceSumStatus.textContent = "預計追加投入金額須為大於或等於 0 的數字";
+  } else {
+    dom.rebalanceSumStatus.classList.add("rebalance-status-valid");
+    dom.rebalanceSumStatus.textContent = "目標佔比總和：100.0%（符合配置）";
+  }
+
+  if (!isValidAll) {
+    const reasonText = invalidTarget
+      ? "請確認四大資產目標佔比皆為 0% 至 100% 的有效數字，修正後將自動產出再平衡建議。"
+      : invalidExtra
+      ? "預計追加投入金額不可為負數，請輸入 0 或正數以重新試算。"
+      : `目前四項目標佔比總和為 ${targetSum.toFixed(1)}%，請調整至剛好等於 100% 後再檢視再平衡建議（避免產出錯誤操作金額）。`;
+
+    dom.allocationTargetTotal.textContent = "-";
+    dom.rebalanceInvalidNotice.textContent = reasonText;
+    dom.rebalanceInvalidNotice.classList.remove("hidden");
+    dom.rebalanceTableWrap.classList.add("hidden");
+    dom.rebalanceZeroHint.classList.add("hidden");
+    dom.rebalanceTableBody.replaceChildren();
+    return;
+  }
+
+  const targetTotalTwd = allocation.totalEffectiveTwd + extraNum;
+  dom.allocationTargetTotal.textContent = formatTwd(targetTotalTwd);
+  dom.rebalanceInvalidNotice.classList.add("hidden");
+  dom.rebalanceInvalidNotice.textContent = "";
+  dom.rebalanceTableWrap.classList.remove("hidden");
+  dom.rebalanceZeroHint.classList.toggle("hidden", targetTotalTwd > 0);
+
+  const rows = allocation.items.map((item) => {
+    const targetPct = Number(targets[item.key]) || 0;
+    const targetValueTwd = targetTotalTwd * (targetPct / 100);
+    const driftPct = item.currentPct - targetPct;
+    const diffTwd = targetValueTwd - item.valueTwd;
+    const roundedDiff = Math.round(diffTwd);
+
+    let actionClass = "badge badge-rebalance-hold";
+    let actionText = "維持不變";
+    if (roundedDiff > 0) {
+      actionClass = "badge badge-rebalance-buy";
+      actionText = `建議加碼 ${formatTwd(roundedDiff, true)}`;
+    } else if (roundedDiff < 0) {
+      actionClass = "badge badge-rebalance-sell";
+      actionText = `建議減碼 ${formatTwd(roundedDiff, true)}`;
+    }
+
+    const driftClass =
+      Math.abs(driftPct) < 0.05
+        ? "text-right muted-text"
+        : driftPct > 0
+        ? "text-right text-negative"
+        : "text-right text-positive";
+
+    const assetCell = createEl("td", {}, [
+      createEl("span", { className: "rebalance-asset-cell" }, [
+        createEl("span", { className: `asset-dot ${item.dotClass}`, attrs: { "aria-hidden": "true" } }),
+        item.label
+      ])
+    ]);
+
+    return createEl("tr", {}, [
+      assetCell,
+      createEl("td", { className: "text-right", text: formatTwd(item.valueTwd) }),
+      createEl("td", { className: "text-right", text: formatAllocationPct(item.currentPct) }),
+      createEl("td", { className: "text-right", text: formatAllocationPct(targetPct) }),
+      createEl("td", { className: "text-right", text: formatTwd(targetValueTwd) }),
+      createEl("td", { className: driftClass, text: formatAllocationPct(driftPct, true) }),
+      createEl("td", { className: "text-right" }, [
+        createEl("span", { className: actionClass, text: actionText })
+      ])
+    ]);
+  });
+
+  dom.rebalanceTableBody.replaceChildren(...rows);
+}
+
+function renderAllocationSection() {
+  const allocation = computeAssetAllocation();
+  dom.allocationEffectiveTotal.textContent = formatTwd(allocation.totalEffectiveTwd);
+  dom.allocationUsdRate.textContent = allocation.usdRate.toFixed(2);
+
+  if (allocation.hasNegativeCash) {
+    dom.allocationNegCashNotice.classList.remove("hidden");
+    dom.allocationNegCashText.textContent = `目前收支現金結餘為 ${formatTwd(allocation.rawCashTwd)}（負數），於資產配置圖與再平衡試算中已先以 NT$ 0 計入。`;
+  } else {
+    dom.allocationNegCashNotice.classList.add("hidden");
+    dom.allocationNegCashText.textContent = "";
+  }
+
+  renderAllocationChart(allocation);
+  renderAllocationBreakdown(allocation);
+  renderRebalanceCalculator(allocation);
 }
 
 // ============================================================================
@@ -2358,6 +2830,9 @@ function switchModuleTab(moduleKey) {
   if (moduleKey === "all" || moduleKey === "transactions") {
     renderCharts();
   }
+  if (moduleKey === "all" || moduleKey === "allocation") {
+    renderAllocationSection();
+  }
 }
 
 function renderUserHeader(user) {
@@ -2405,10 +2880,12 @@ function bindEvents() {
     state.activeRole = getRoleForLedger(activeLedger);
     state.budgetMonthUserSelected = false;
     setBudgetEditOpen(false);
+    loadRebalanceConfigForLedger(nextId);
     resetEditForms();
     renderLedgerPanel();
     applyPermissionUI();
     subscribeActiveLedgerData(nextId);
+    renderAllocationSection();
   });
   dom.shareForm.addEventListener("submit", handleShareSubmit);
 
@@ -2416,6 +2893,14 @@ function bindEvents() {
   dom.tabButtons.forEach((btn) => {
     btn.addEventListener("click", () => switchModuleTab(btn.dataset.module));
   });
+
+  // 資產配置與投資組合再平衡
+  dom.rebalancePresetButtons.forEach((btn) => {
+    btn.addEventListener("click", () => applyRebalancePreset(btn.dataset.preset));
+  });
+  dom.rebalanceForm.addEventListener("submit", (e) => e.preventDefault());
+  dom.rebalanceForm.addEventListener("input", handleRebalanceInputChange);
+  dom.rebalanceForm.addEventListener("change", handleRebalanceInputChange);
 
   // 收支記錄
   dom.txType.addEventListener("change", () => populateTxCategorySelect(dom.txType.value));
@@ -2485,6 +2970,8 @@ function init() {
   dom.fxRate.value = String(DEFAULT_FX_RATES.USD);
   updateFxPreview();
   renderInstallmentCalculation();
+  syncRebalanceInputsFromState();
+  renderAllocationSection();
   bindEvents();
 
   onAuthStateChanged(auth, async (user) => {
@@ -2505,6 +2992,8 @@ function init() {
       state.budgetMonth = getCurrentMonthString();
       state.budgetMonthUserSelected = false;
       state.budgetEditOpen = false;
+      state.rebalanceConfig = createDefaultRebalanceConfig();
+      syncRebalanceInputsFromState();
       dom.budgetForm.classList.add("hidden");
       document.body.classList.remove("is-readonly");
       dom.appContent.classList.add("hidden");

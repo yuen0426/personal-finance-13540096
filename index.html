@@ -201,11 +201,141 @@
       <!-- 模組檢視切換列 -->
       <nav class="module-tabs" aria-label="功能模組切換">
         <button type="button" class="tab-btn active" data-module="all">全部顯示</button>
+        <button type="button" class="tab-btn" data-module="allocation">資產配置與再平衡</button>
         <button type="button" class="tab-btn" data-module="transactions">收支記錄與圖表</button>
         <button type="button" class="tab-btn" data-module="stocks">股票管理</button>
         <button type="button" class="tab-btn" data-module="fx">外幣資產</button>
         <button type="button" class="tab-btn" data-module="liabilities">分期試算與負債</button>
       </nav>
+
+      <!-- 2B. 資產配置視覺化與投資組合再平衡試算 -->
+      <section id="allocationSection" class="card section-block module-section" data-module-section="allocation" aria-labelledby="allocationHeading">
+        <div class="card-header">
+          <div>
+            <h2 id="allocationHeading">資產配置與投資組合再平衡</h2>
+            <p class="section-desc">自動彙總收支現金、台股、美股與外幣台幣市值，透過甜甜圈圖檢視配置並即時試算再平衡操作金額</p>
+          </div>
+          <div class="summary-chips">
+            <span class="chip chip-primary">有效配置總資產：<strong id="allocationEffectiveTotal">NT$ 0</strong></span>
+            <span class="chip">目標配置總額：<strong id="allocationTargetTotal">NT$ 0</strong></span>
+            <span class="chip">美股匯率：<strong id="allocationUsdRate">32.50</strong> TWD/USD</span>
+          </div>
+        </div>
+
+        <!-- 收支現金結餘為負數時的提示橫幅 -->
+        <div id="allocationNegCashNotice" class="alert-banner alert-warning hidden" role="status">
+          <strong>現金結餘為負提示：</strong>
+          <span id="allocationNegCashText"></span>
+        </div>
+
+        <div class="allocation-layout">
+          <!-- 左側：四大資產配置甜甜圈圖 -->
+          <div class="allocation-chart-panel">
+            <div id="allocationOfflineNotice" class="alert-banner alert-info hidden" role="status">
+              <strong>圖表套件離線降級模式：</strong>
+              無法載入 Chart.js CDN，已自動顯示純文字資產佔比摘要，右側再平衡試算器仍可正常使用。
+            </div>
+            <div id="allocationTextFallback" class="fallback-summary hidden"></div>
+
+            <div id="allocationChartCard" class="chart-card">
+              <h3 class="sub-heading">四大資產配置佔比（甜甜圈圖）</h3>
+              <div class="chart-canvas-wrap allocation-canvas-wrap">
+                <canvas id="allocationDoughnutCanvas" aria-label="四大資產配置佔比甜甜圈圖"></canvas>
+                <p id="allocationChartEmpty" class="chart-empty hidden">尚無正向資產可供繪製配置圖表</p>
+              </div>
+            </div>
+
+            <ul id="allocationBreakdownList" class="allocation-breakdown-list" aria-label="四大資產類別市值摘要"></ul>
+          </div>
+
+          <!-- 右側：投資組合再平衡試算器（唯讀身分亦可自由互動） -->
+          <div class="allocation-rebalance-panel">
+            <div class="rebalance-panel-head">
+              <div>
+                <h3 class="sub-heading">投資組合再平衡試算器</h3>
+                <p class="muted-text">套用預設模型或自訂目標佔比（總和須為 100%），設定將自動儲存在本機瀏覽器（依帳本區分）。</p>
+              </div>
+            </div>
+
+            <div class="preset-btn-group" role="group" aria-label="一鍵套用預設資產配置模型">
+              <button type="button" class="btn btn-outline btn-sm preset-btn" data-preset="balanced">
+                穩健型（20 / 30 / 30 / 20）
+              </button>
+              <button type="button" class="btn btn-outline btn-sm preset-btn" data-preset="growth">
+                積極成長型（10 / 35 / 45 / 10）
+              </button>
+              <button type="button" class="btn btn-outline btn-sm preset-btn" data-preset="conservative">
+                保守防禦型（40 / 20 / 20 / 20）
+              </button>
+            </div>
+
+            <form id="rebalanceForm" class="rebalance-form">
+              <div class="rebalance-target-grid">
+                <div class="form-group">
+                  <label for="rebalanceTargetCash">
+                    <span class="asset-dot asset-dot-cash" aria-hidden="true"></span>
+                    收支現金目標（%）
+                  </label>
+                  <input id="rebalanceTargetCash" type="number" class="form-control" min="0" max="100" step="any" value="20" />
+                </div>
+                <div class="form-group">
+                  <label for="rebalanceTargetTwStock">
+                    <span class="asset-dot asset-dot-tw" aria-hidden="true"></span>
+                    台股目標（%）
+                  </label>
+                  <input id="rebalanceTargetTwStock" type="number" class="form-control" min="0" max="100" step="any" value="30" />
+                </div>
+                <div class="form-group">
+                  <label for="rebalanceTargetUsStock">
+                    <span class="asset-dot asset-dot-us" aria-hidden="true"></span>
+                    美股目標（%）
+                  </label>
+                  <input id="rebalanceTargetUsStock" type="number" class="form-control" min="0" max="100" step="any" value="30" />
+                </div>
+                <div class="form-group">
+                  <label for="rebalanceTargetFx">
+                    <span class="asset-dot asset-dot-fx" aria-hidden="true"></span>
+                    外幣目標（%）
+                  </label>
+                  <input id="rebalanceTargetFx" type="number" class="form-control" min="0" max="100" step="any" value="20" />
+                </div>
+              </div>
+
+              <div class="rebalance-extra-row">
+                <div class="form-group rebalance-extra-field">
+                  <label for="rebalanceExtraInput">預計追加投入金額（TWD，選填，預設 0）</label>
+                  <input id="rebalanceExtraInput" type="number" class="form-control" min="0" step="any" value="0" placeholder="0" />
+                </div>
+                <div id="rebalanceSumStatus" class="rebalance-sum-status rebalance-status-valid" role="status">
+                  目標佔比總和：100.0%（符合配置）
+                </div>
+              </div>
+            </form>
+
+            <div id="rebalanceInvalidNotice" class="alert-banner alert-danger hidden" role="alert"></div>
+
+            <div id="rebalanceTableWrap" class="table-wrap">
+              <table class="data-table rebalance-table">
+                <thead>
+                  <tr>
+                    <th>資產類別</th>
+                    <th class="text-right">目前市值</th>
+                    <th class="text-right">目前佔比</th>
+                    <th class="text-right">目標佔比</th>
+                    <th class="text-right">目標市值</th>
+                    <th class="text-right">偏離幅度</th>
+                    <th class="text-right">建議操作金額</th>
+                  </tr>
+                </thead>
+                <tbody id="rebalanceTableBody"></tbody>
+              </table>
+            </div>
+            <p id="rebalanceZeroHint" class="empty-hint hidden">
+              目前帳本尚無正向資產且追加投入金額為 NT$ 0，請新增資產或輸入預計追加投入金額以檢視建議操作金額。
+            </p>
+          </div>
+        </div>
+      </section>
 
       <!-- 3. 收支記錄與 Chart.js 報表圖表 -->
       <section id="transactionsSection" class="section-block module-section" data-module-section="transactions" aria-labelledby="txHeading">

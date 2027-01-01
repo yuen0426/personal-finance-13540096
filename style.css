@@ -896,6 +896,215 @@ body {
   padding-left: 20px;
 }
 
+/* 資產配置視覺化與投資組合再平衡 */
+.allocation-layout {
+  display: grid;
+  grid-template-columns: minmax(290px, 0.9fr) minmax(0, 1.5fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.allocation-chart-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.allocation-canvas-wrap {
+  height: 270px;
+}
+
+.allocation-breakdown-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.allocation-breakdown-item {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.allocation-breakdown-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.allocation-breakdown-val {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.allocation-breakdown-pct {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.allocation-rebalance-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rebalance-panel-head .sub-heading {
+  margin-bottom: 4px;
+}
+
+.rebalance-panel-head .muted-text {
+  margin: 0;
+}
+
+.preset-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preset-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.preset-btn.active:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  color: #ffffff;
+}
+
+.rebalance-form {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rebalance-target-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rebalance-target-grid label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.rebalance-extra-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rebalance-extra-field {
+  flex: 1 1 230px;
+  max-width: 310px;
+}
+
+.rebalance-sum-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rebalance-status-valid {
+  background: var(--success-soft);
+  border-color: #a7f3d0;
+  color: var(--success);
+}
+
+.rebalance-status-invalid {
+  background: var(--danger-soft);
+  border-color: #fecaca;
+  color: var(--danger);
+}
+
+.asset-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.asset-dot-cash {
+  background: #10b981;
+}
+
+.asset-dot-tw {
+  background: #2563eb;
+}
+
+.asset-dot-us {
+  background: #8b5cf6;
+}
+
+.asset-dot-fx {
+  background: #f59e0b;
+}
+
+.rebalance-asset-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rebalance-table {
+  min-width: 610px;
+  font-size: 0.83rem;
+}
+
+.rebalance-table th,
+.rebalance-table td {
+  padding: 9px 10px;
+}
+
+.badge-rebalance-buy {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.badge-rebalance-sell {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.badge-rebalance-hold {
+  background: #f1f5f9;
+  color: #475569;
+}
+
 /* 月度預算與超支預警 */
 .budget-alert-title {
   margin-bottom: 6px;
@@ -1378,8 +1587,13 @@ body.is-readonly .write-col {
   }
 
   .charts-grid,
-  .two-col-grid {
+  .two-col-grid,
+  .allocation-layout {
     grid-template-columns: 1fr;
+  }
+
+  .rebalance-target-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .holding-metrics {
@@ -1421,8 +1635,18 @@ body.is-readonly .write-col {
   .calc-result-grid,
   .compact-grid,
   .budget-grid,
-  .budget-cat-form-grid {
+  .budget-cat-form-grid,
+  .allocation-breakdown-list {
     grid-template-columns: 1fr;
+  }
+
+  .rebalance-extra-field {
+    max-width: none;
+  }
+
+  .rebalance-sum-status {
+    width: 100%;
+    justify-content: center;
   }
 
   .span-2 {
